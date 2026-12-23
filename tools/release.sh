@@ -4,8 +4,6 @@
 #   bash tools/release.sh "What is new" [--dry]
 set -e
 KEEP_BACK=(TEAM.md HANDOFF.md src/sound/pack.py src/sound/discover.py)
-# The engine recordings are cut from other people's videos.
-[ "$SOUND" = 1 ] || KEEP_BACK+=(public/sound/gt3.js)
 [ -n "$1" ] || { echo 'Say what is new'; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo 'Commit first'; exit 1; }
 export GIT_INDEX_FILE=$(mktemp -u); trap 'rm -f "$GIT_INDEX_FILE"' EXIT

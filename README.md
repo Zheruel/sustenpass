@@ -56,6 +56,8 @@ How it is made: [DESIGN.md](DESIGN.md), [WORLD.md](WORLD.md), [LIGHT.md](LIGHT.m
 | [Mercedes-Benz A45 AMG 2018](https://sketchfab.com/3d-models/mercedes-benz-a45-amg-2018-9482f251f9c34a6e91d7777db5934cfc) | Lexyc16 | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | [Volkswagen T3](https://sketchfab.com/3d-models/volkswagen-t3-a08d416576c64bec96b10fd889d6d274) | art_yom_3d | CC BY-NC 4.0 |
 
+**Engine sound:** made from recordings of real 911 GT3s. The rights to those stay with their owners.
+
 **Code:** [three.js](https://threejs.org), MIT.
 
 A free, non-commercial fan project. Not connected with Porsche or any other maker named here. Names and designs belong to their owners.

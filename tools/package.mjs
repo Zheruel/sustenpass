@@ -29,6 +29,6 @@ copyFileSync('node_modules/three/LICENSE',join(root,'THREE-LICENSE.txt'))
 const files=readdirSync(root,{recursive:true}).map(k=>[k,statSync(join(root,k))]).filter(f=>f[1].isFile()).map(([k,s])=>[k,s.size]).sort((a,b)=>b[1]-a[1])
 const total=files.reduce((count,row)=>count+row[1],0)
 console.log(files.length+' files, '+(total/1e6).toFixed(2)+' MB. Largest '+files[0][0]+' '+(files[0][1]/1e6).toFixed(2)+' MB.')
-if(files.length>=250||files[0][1]>=30000000||total>=260000000)throw Error('Static build exceeds its size budget')
+if(files.length>=250||files[0][1]>=30000000||total>=300000000)throw Error('Static build exceeds its size budget')
 if(/(?:src|href)=["'](?:\/|https?:)/.test(markup))throw Error('Absolute asset path')
 
