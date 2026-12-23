@@ -1,0 +1,11 @@
+node_modules/
+.venv/
+.tmp/
+raw/
+reports/
+__pycache__/
+
+dist
+.tmp
+reports
+node_modules

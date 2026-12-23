@@ -1,0 +1,28 @@
+import {smooth,clamp,damp} from './route.js'
+export function driverSound(car,view,elapsed,last,water=.0,muted=false){
+ const p=car.path
+ const flying=+(car.hop>.02||car.air>0),under=car.under
+ const surface=under==='grass'?.78:under==='gravel'?1:under==='rock'?.55:under==='snow'?.8:0
+ const previous=last.rpm
+ const highL=p.left===3||p.left===4,highR=p.right===3||p.right===4
+ const rock=Math.max(highL||highR?.95:0,smooth(1450,1750,car.y)*.28)
+ const forest=smooth(1360,1950,car.s)*smooth(8710,7200,car.s)
+ const tunnel=smooth(-4.2,2.1,car.shelter)
+ const slope=(car.rpm-previous)/Math.max(.006,elapsed)
+ last.rpmRate=elapsed>.1||Math.abs(slope)>38500?0:clamp(damp(last.rpmRate,slope,66,elapsed),-26000,19000)
+ Object.assign(last,{
+   rpm:car.rpm,gas:Math.max(car.gasLoad||0,(car.blip||0)*.95),throttle:car.throttle,speed:Math.abs(car.u),brake:car.brake,slip:(car.skid||0)*(1-flying),
+   rough:Math.max(surface,car.rough||0)*(1-flying),grass:+(under==='grass'),snow:under==='snow'?1:car.snow||0,
+   flying,boostAir:0,landing:car.landing?.serial||0,hard:car.landing?.hard||0,
+   impact:car.impact,scrape:car.scrape||0,shift:car.shiftSerial??car.shift?.serial,gear:car.gear,
+   rpmFrom:car.shift?.rpmFrom,rpmTo:car.shift?.rpmTo,pop:car.pop||0,
+   limiter:car.limiter>0?1:0,inside:view===2?1:0,hood:view===1?1:0,
+   houses:smooth(0,115,car.s)*smooth(690,460,car.s),
+   meadow:smooth(130,320,car.s)*smooth(1750,1050,car.s),
+   bank:p.left===5||p.right===5?1:0,edge:clamp(car.lateral*car.direction,-1,1),
+   grip:Math.max(smooth(.014,.067,Math.abs(car.slip||0)),smooth(3,10,Math.abs(car.ay||0))),
+   jolt:Math.abs(car.jolt||0),tunnel,stone:rock,trees:forest,wide:p.tunnel?3.77:p.width+.27,
+   lateral:car.lateral*car.direction,left:(car.direction>0?highL:highR)?1.16:.32,right:(car.direction>0?highR:highL)?1.16:.32,water,rain:car.wetGrip<1?(1-car.wetGrip)*5:0,mute:muted?1:0
+ })
+ return last
+}

@@ -1,0 +1,122 @@
+import * as T from 'three'
+import {shader,vec,rand} from './graphics.js'
+
+import {Ground} from './world/ground.js'
+import {terrainShader} from './world/land.js'
+import {tones} from './world/tone.js'
+import {meadow} from './world/meadow.js'
+import {Ortho} from './world/ortho.js'
+
+/** Nine ground textures and a noise in one, because a shader may only hold sixteen. */
+function soils(stage){
+ const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony'],layers=names.length,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
+ const c=canvas.getContext('2d',{willReadFrequently:true})
+ const pixels=k=>{c.drawImage(stage.u[k].value.image,0,0,n,n);return c.getImageData(0,0,n,n).data}
+ names.forEach((k,i)=>{if(k)data.set(pixels(k),i*n*n*4)})
+ // Heights go into the fourth channel: stones stick out of what covers them.
+ const high=pixels('soilH');for(const [k,j] of [[7,0],[8,1],[9,2]])for(let i=0,o=k*n*n*4;i<n*n*4;i+=4)data[o+i+3]=high[i+j]
+ // Value noise, 128 cells across, smooth between them.
+ const cells=128,v=new Float32Array(cells*cells),r=rand(4711);for(let i=0;i<v.length;i++)v[i]=r()
+ for(let y=0,o=6*n*n*4;y<n;y++)for(let x=0;x<n;x++,o+=4){
+  const u=x*cells/n,w=y*cells/n,i=u|0,j=w|0;let f=u-i,g=w-j;f=f*f*(3-2*f);g=g*g*(3-2*g)
+  const a=v[j*cells+i],b=v[j*cells+(i+1)%cells],c=v[(j+1)%cells*cells+i],d=v[(j+1)%cells*cells+(i+1)%cells];data[o]=255*((a+(b-a)*f)*(1-g)+(c+(d-c)*f)*g);data[o+3]=255
+ }
+ const t=new T.DataArrayTexture(data,n,n,layers);t.wrapS=t.wrapT=T.RepeatWrapping;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true
+ stage.renderer.initTexture(t);stage.u.soil={value:t}
+}
+export function mountains(stage,data){
+ soils(stage)
+ stage.ortho=new Ortho(stage)
+ for(const k in data)if(k.startsWith('survey')){stage.ortho.add(data[k]);delete data[k]}
+ // Never fetched before the first picture stands.
+ setTimeout(()=>stage.ortho.load(['survey2','survey3','survey4','survey5']),1500)
+ meadow.prepare(stage)
+ const material=shader(tones(stage),terrainShader,undefined,{side:T.FrontSide})
+ const group=new T.Group()
+ const levels=new DataView(data.levels)
+ const mids=new DataView(data.mids),pairs=[]
+ let secondaryOffset=0,midOffset=0
+ stage.camera.layers.enable(3)
+ stage.scene.add(group)
+ const world=stage.world=new Ground(stage.road),near=[]
+ for(const key of ['land0','land1']){
+  const buf=data[key],view=new DataView(buf),bytes=new Uint8Array(buf)
+  let offset=0
+  while(offset<buf.byteLength){
+    const count=view.getUint32(offset,true),triangles=view.getUint32(offset+4,true)
+    const size=view.getUint32(offset+8,true)
+    const x=view.getFloat32(offset+12,true),y=view.getFloat32(offset+16,true),z=view.getFloat32(offset+20,true),step=view.getFloat32(offset+24,true)
+    offset+=28
+    const a=new Float32Array(count*3),n=new Int8Array(count*3),c=new Uint8Array(count*3)
+    const bays=new Float32Array(count*2),local={}
+    const src=new Uint16Array(buf,offset,count*5)
+    for(let i=0,k=0,b=offset,j=0;i<count;i++,k+=5,j+=3,b+=10){
+      a[j]=x+src[k]*step;a[j+1]=y+src[k+1]*step;a[j+2]=z+src[k+2]*step
+      const u=bytes[b+6]-127,v=bytes[b+7]-127
+      n[j]=u;n[j+1]=Math.round(Math.sqrt(Math.max(0,127*127-u*u-v*v)));n[j+2]=v
+      c[j]=bytes[b+8];c[j+1]=bytes[b+9]
+      const summit=a[j]>3910&&a[j]<4145&&a[j+2]>91&&a[j+2]<250
+      const hotel=a[j]>2480&&a[j]<2610&&a[j+2]>-70&&a[j+2]<41
+      if(summit||hotel){
+        const road=stage.road,origin=summit?15900:10930
+        let min=1500,guess=origin
+        for(let l=origin;l<origin+180;l+=8){
+          const d=(a[j]-road.val(l,0))**2+(a[j+2]-road.val(l,2))**2
+          if(d<min){min=d;guess=l}
+        }
+        road.locate(a[j],a[j+2],guess,local)
+        if(min<900&&local.s>origin&&local.s<origin+173){
+          bays[2*i]=local.s-origin
+          bays[2*i+1]=local.lateral
+        }
+      }
+    }
+    offset+=10*count
+    const g=new T.BufferGeometry()
+    g.setAttribute('position',new T.BufferAttribute(a,3))
+    g.setAttribute('uv',new T.BufferAttribute(bays,2))
+    g.setAttribute('normal',new T.BufferAttribute(n,3,true))
+    g.setAttribute('color',new T.BufferAttribute(c,3,true))
+    g.setIndex(new T.BufferAttribute(new Uint16Array(buf,offset,triangles*3),1))
+    offset+=triangles*6
+    g.computeBoundingSphere()
+    const m=new T.Mesh(g,material)
+    m.userData.land=true;world.add(m,x,z,size)
+    if(size<2000)near.push(m)
+    // Share attributes between both meshes. Keep the primary survey intact.
+    const coarse=new T.BufferGeometry()
+    for(const name in g.attributes)coarse.setAttribute(name,g.attributes[name])
+    const faces=levels.getUint32(secondaryOffset,true)
+    coarse.setIndex(new T.BufferAttribute(new Uint16Array(data.levels,secondaryOffset+8,faces*3),1))
+    secondaryOffset+=8+faces*6
+    coarse.boundingSphere=g.boundingSphere
+    const proxy=new T.Mesh(coarse,material)
+    proxy.userData.land=true;proxy.layers.set(2);proxy.renderOrder=2
+    group.add(proxy)
+    if(size===256)m.layers.enable(1)
+    if(size<2000){
+      // From some hundred metres on, a third of the triangles say the same.
+      const far=new T.BufferGeometry(),k=mids.getUint32(midOffset,true)*3
+      for(const name in g.attributes)far.setAttribute(name,g.attributes[name])
+      far.setIndex(new T.BufferAttribute(new Uint16Array(data.mids.slice(midOffset+4,midOffset+4+k*2)),1));midOffset+=4+k*2;far.boundingSphere=g.boundingSphere
+      const f=new T.Mesh(far,material);f.userData.land=true;f.layers.set(3);f.renderOrder=8;f.visible=false;group.add(f)
+      pairs.push([m,f,g.boundingSphere.center,g.boundingSphere.radius+(size===256?300:760)])
+    }
+    // After trees and grass: what they hide costs nothing.
+    m.renderOrder=8
+    group.add(m)
+  }
+  delete data[key]
+ }
+ group.updateMatrixWorld(true)
+ world.obstacles(data);
+ (stage.alive||=[]).push((dt,c)=>{
+  world.prepare(c.x,c.z)
+  const eye=stage.camera.position
+  for(const [m,f,at,r] of pairs)m.visible=!(f.visible=eye.distanceToSquared(at)>r*r)
+ })
+ meadow.build(stage,near)
+ group.matrixAutoUpdate=false
+ return group
+}
+

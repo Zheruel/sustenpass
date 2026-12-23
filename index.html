@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0c0f12">
+  <title>Sustenpass — 911 GT3</title>
+  <meta name="claude:search" content="A 3D driving game in the browser. Drive a blue 911 GT3 up the Susten Pass in the Swiss Alps, from the village of Gadmen through forest, rock cuts and tunnels to the snow at the summit, and back down as the sun sets. One car, an empty road, real weight and grip, damage and rewind. Watch the drive as a film and take photos. Keyboard, gamepad or touch. Driving game, mountain road, car game.">
+  <meta name="description" content="Drive a 911 GT3 up the real Susten Pass in the Swiss Alps, in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Sustenpass">
+  <meta property="og:description" content="Drive a 911 GT3 up the real Susten Pass in the Swiss Alps, in your browser.">
+  <meta property="og:image" content="https://zheruel.github.io/sustenpass/share.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0f12'/%3E%3Cpath d='M4 25 13 9l5 8 3-4 7 12z' fill='%23eef2f5'/%3E%3C/svg%3E">
+</head>
+<body>
+  <canvas id="drive" aria-label="Sustenpass driving game" tabindex="0"></canvas>
+  <div id="overlay" class="away">
+    <canvas id="mini"></canvas>
+    <div id="notice" role="status"></div>
+    <div id="hint"></div>
+    <div id="dial"><svg viewBox="-64 -64 128 118"></svg><div><span id="speed">0</span><span id="unit">km/h</span></div><span id="gear">1</span><span id="aid"></span></div>
+    <small>©swisstopo</small>
+  </div>
+  <div id="wound"></div>
+  <div id="title"><b>Sustenpass</b><p></p></div>
+  <div id="arrival"></div>
+  <div id="panel"></div>
+  <div id="veil"></div>
+  <div id="load"><div><div class="over">46°43′ N</div><b>Sustenpass</b><div class="loadbar"><div id="fill"></div></div><div class="foot">911 GT3</div></div></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
