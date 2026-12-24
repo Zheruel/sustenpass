@@ -5,11 +5,22 @@ export const cutShader=`
     // Grain lies flat on the side of the block it belongs to, so it never runs.
     vec3 e=(cameraPosition-vP)/d,facet=normalize(cross(dFdx(vP),dFdy(vP))),w=abs(facet);if(dot(facet,e)<0.)facet=-facet;
     n=normalize(vN);if(dot(n,facet)<0.)n=-n;normal=n;
-    vec2 f=w.y>max(w.x,w.z)*1.25?vP.xz:w.x>w.z?vP.zy:vP.xy,f2=mat2(.8,-.6,.6,.8)*f*1.9,q;
+    // Continuous projections keep the grain intact where the survey
+    // turns a corner. Use the same weights for albedo and surface relief.
+    w=pow(abs(n),vec3(4.));w/=dot(w,vec3(1.));
+    vec2 f=vec2(dot(vP.xz,vec2(.71,.69)),vP.y+.17*vP.x),q;
     vec3 m,k,T=normalize(cross(vec3(0.,1.,0.),n)+vec3(1e-4)),B=cross(n,T);float fine=1.-smoothstep(10.,32.,d),tall=vC.y;
-    float value=dot(texture2D(rock,f*.47).rgb,vec3(.31,.52,.17))*1.24,speck=.5;
-    vec3 g=texture2D(rockN,f*.47).rgb*2.-1.;
-    if(fine>.01){speck=texture2D(rock,f2).g;value=mix(value,value*(.45+1.75*speck),fine*.8);g+=1.2*fine*(texture2D(rockN,f2).rgb*2.-1.);}
+    vec3 p0=vP*.47;
+    vec3 scan=texture2D(rock,p0.zy).rgb*w.x+texture2D(rock,p0.xz).rgb*w.y+texture2D(rock,p0.xy).rgb*w.z;
+    vec2 sx=texture2D(rockN,p0.zy).rg*2.-1.,sy=texture2D(rockN,p0.xz).rg*2.-1.,sz=texture2D(rockN,p0.xy).rg*2.-1.;
+    vec3 relief_=vec3(0.,sx.y,sx.x)*w.x+vec3(sy.x,0.,sy.y)*w.y+vec3(sz,0.)*w.z;
+    float value=dot(scan,vec3(.31,.52,.17))*1.24,speck=.5;
+    vec2 g=vec2(dot(relief_,T),dot(relief_,B));
+    if(fine>.01){
+      vec2 f2=mat2(.8,-.6,.6,.8)*vec2(vP.x-vP.z*.78,vP.y+.13*vP.z)*1.9;
+      speck=texture2D(rock,f2).g;value*=mix(1.,.45+1.75*speck,fine*.8);
+      g+=1.2*fine*(texture2D(rockN,f2).rg*2.-1.);
+    }
     if(style==3.){
       // One map of joints and blocks (tools/crag.py) shapes the mesh and draws
       // the surface: an edge in the light is an edge of the block. The grain
@@ -19,7 +30,8 @@ export const cutShader=`
       vec2 o=(m.xy*2.-1.)*1.06;normal=normalize(T*o.x+B*o.y+n*sqrt(max(.05,1.-dot(o,o))));
       q=p*vec2(24.,-12.);
     }else{
-      n=normalize(mix(n,facet,.6));normal=n;tall=.3;q=f;m=vec3(.5,.5,1.);k=vec3(.2+.5*vC.x,.1,.5);
+      n=normalize(mix(n,facet,.84));normal=n;tall=.3;q=f;
+      m=vec3(.5,.5,vC.y);k=vec3(.27+.28*vC.x,.14,.5);
     }
     normal=normalize(normal+.5*(T*g.x+B*g.y));
     float big=nz(q*vec2(.13,.09)),mid=nz(q*vec2(.7,.5));
@@ -29,29 +41,39 @@ export const cutShader=`
     // Rain keeps to the hollows and leaves dark streaks below them.
     float streak=nz(vec2(q.x*2.1+.5*k.b,q.y*.16))*.85+big*.4;
     float stain=smoothstep(.66,.95,streak+.22*(.5-k.b));
-    base*=1.-.36*stain;
+    // Ferrous seams cross the pale feldspar. Wet fissures darken in the
+    // same direction as the water draining off the upper shelves.
+    float vein=abs(nz(q*vec2(.54,1.48)+.22*mid)+.09*(speck-.5)-.49);
+    float quartz=(1.-smoothstep(.004,.039,vein))*smoothstep(.35,.76,big);
+    base+=quartz*vec3(.126,.116,.099)*(1.-smoothstep(20.,88.,d));
+    base*=1.-.42*stain;
     // Lichen in round patches on faces that see the sky, moss where it is damp.
     float spots=nz(q*4.7),spot=spots*.6+speck*.25+.3*(value-.4)+.35*(mid-.5);
     base=mix(base,vec3(.62,.64,.47)*(.6+.9*value),smoothstep(.6,.72,spot+.35*normal.y)*smoothstep(.75,.95,m.b)*(1.-stain)*.45);
     base=mix(base,vec3(.16,.165,.16),smoothstep(.6,.85,(1.-spots)*.6+speck*.4+.3*(big-.5))*.5);
     float seep=.4*smoothstep(.8,1.,big*.75+.45*stain*(.5+mid));
     float low=smoothstep(1980.,1500.,vP.y),moss=smoothstep(.55,.95,normal.y+.55*(1.-m.b)+.35*seep+.7*(mid-.5))*low;
-    base=mix(base,vec3(.175,.205,.115)*(.55+1.3*value),moss*.35);
+    base=mix(base,vec3(.175,.205,.115)*(.55+1.3*value),moss*.68);
     // Turf hangs over the edge and sits on every ledge that holds some earth.
-    vec3 leafy=texture(soil,vec3(vP.xz*.6+vP.y*.31,0.)).rgb;float leaf=dot(leafy,vec3(.31,.52,.17))/max(.05,dot(textureLod(soil,vec3(.5,.5,0.),10.).rgb,vec3(.31,.52,.17)));
+    vec3 leafy=texture(soil,vec3(vP.xz*.6+vP.y*vec2(.24,-.32),0.)).rgb;float leaf=dot(leafy,vec3(.31,.52,.17))/max(.05,dot(textureLod(soil,vec3(.5,.5,0.),10.).rgb,vec3(.31,.52,.17)));
     float ledge=smoothstep(.55,.72,normal.y+.35*(mid-.5)+.3*(big-.5))*smoothstep(.46,.64,big+.25*(leaf-1.));
     float turf=max(smoothstep(.42,.60,n.y+.55*(mid-.5)+.22*(leaf-1.)+.1*(value-.4)),ledge*.6)*mix(.75,1.,low);
     // Over the shoulder everything is meadow again.
     turf=max(turf,max(smoothstep(.62,.8,n.y+.3*(mid-.5)),smoothstep(1.02,1.5,vC.x+.5*(mid-.5)))*.97);
+    // The survey normals roll across the lip. The actual rock underneath
+    // must be flat enough to collect soil, even on the last row of the mesh.
+    turf*=smoothstep(.19,.62,facet.y+.16*(mid-.5)+.19*(leaf-1.));
+    base*=clamp(.98+.95*(value-.44)+.16*(mid-.5),.64,1.32);
+    base*=mix(vec3(1.),vec3(.88,.96,1.05),smoothstep(1650.,2110.,vP.y));
     leaf*=.35+.8*nz(vP.xz*3.1+vP.y*2.3)+.5*nz(vP.xz*8.7+vP.y*7.1);
     base=mix(base,mix(vec3(.19,.235,.115),vec3(.235,.245,.14),big)*(.30+.72*leaf),turf);
     ao*=mix(.27+.73*m.b,1.,turf*.7);base*=.66+.34*ao;
     soak=seep*(.6+.4*smoothstep(1300.,1900.,vP.y))*(1.-turf);
     base*=1.-.35*soak;normal=normalize(mix(normal,n,soak*.35+turf*.5));
-    if(style==8.)base*=vC.x;
+    if(style==8.)base*=vC.x*(.72+.28*vC.y);
     // Grit and spray along the foot.
     float foot=1.-smoothstep(.05,1.1,tall+.5*(mid-.5));
-    base=mix(base,base*vec3(.8,.77,.73),foot*.6);
+    base=mix(base,base*vec3(.8,.77,.73),foot*.94);
   }else if(style==4.){
     vec2 p=vec2(vUV.x,vP.y),q=vec2(vP.x+.36*vP.z,vP.y+.067*vP.x);
     vec3 f=texture2D(rockN,p*.61+q*.219).rgb*2.-1.,f2=texture2D(rockN,vec2(p.x*.13,p.y*.29)).rgb*2.-1.;

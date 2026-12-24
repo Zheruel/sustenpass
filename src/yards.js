@@ -1,39 +1,86 @@
 import * as T from 'three'
 import {Shape,stockMaterial,parked,wheel,finish,rubber,trim,rim,alloy,chrome,ivory,yellow,red,coal} from './stock.js'
+import {cafe} from './cafe.js'
+import {fitCabin} from './parkInteriors.js'
+import {park,underbody,contactShade} from './parking.js'
 import {bicycle} from './encounters.js'
-import {rand,vec,shader,Batch,obox,add,mult} from './graphics.js'
-const wood=[.366,.216,.119],end=[.611,.427,.261],leaf=[.231,.372,.138],stone=[.375,.378,.385]
+import {rand,vec,shader,Batch,add,mult} from './graphics.js'
+const wood=[.366,.216,.119],end=[.611,.427,.261],leaf=[.231,.372,.138]
 const sides=[-1,1],pi=Math.PI
+// A stationary bicycle has cranks, brake hoses, a derailleur and a stand.
+// The moving rider already supplies the cranks through the foot animation.
+function parkedBike(s,seed){
+ const colour=seed<1000?[.635,.135,.066]:[.121,.324,.409]
+ bicycle(s,colour)
+ for(const i of sides){
+   const a=[.074*i,.296,.008],b=[.087*i,.296+i*.086,.008-i*.147]
+   s.link(trim,a,b,.018,.012)
+   s.link(alloy,b,[i*.146,b[1],b[2]],.006)
+   s.soft(coal,.057,.024,.073,.008,i*.126,b[1],b[2],.18)
+   s.tube(trim,.021,.013,.046*i,.35,-.502,0,0,pi/2)
+   s.line(trim,[[i*.185,.938,-.529],[i*.136,.846,-.531],[i*.093,.799,-.448],[i*.032,.821,-.381]],.0033)
+   s.link(coal,[i*.04,.944,.233],[i*.029,.937,.124],.004)
+   for(const z of [-.5,.5]){
+     s.link(trim,[0,.665,z],[0,.636,z],.005)
+     s.ring(alloy,.323,.002,.013*i,.348,z)
+     s.ring(trim,.3,.005,.006*i,.348,z)
+   }
+ }
+ // Rotor spider and pads on the non-drive side.
+ for(const z of [-.5,.5]){
+   for(let j=0;j<6;j++){
+     const a=j*pi/3
+     s.link(alloy,[-.031,.348,z],[-.031,.348+Math.sin(a)*.071,z+Math.cos(a)*.071],.004)
+   }
+   s.soft(trim,.027,.039,.037,.007,-.044,.384,z-Math.sign(z)*.062)
+ }
+ for(let j=0;j<5;j++){
+   const a=j*pi*.4
+   s.link(trim,[.057,.296,.008],[.057,.296+.102*Math.cos(a),.008+.102*Math.sin(a)],.014,.007)
+ }
+ for(let j=0;j<7;j++)s.ring(alloy,.062-.006*j,.003,.026+.004*j,.348,.5)
+ s.link(trim,[.061,.346,.504],[.065,.262,.527],.012,.013)
+ s.link(trim,[.065,.262,.527],[.065,.208,.498],.009)
+ for(const [y,z] of [[.262,.527],[.208,.498]])s.ring(trim,.022,.005,.065,y,z)
+ s.link(alloy,[.058,.193,.008],[.065,.186,.498],.003)
+ s.link(alloy,[.065,.203,.522],[.06,.33,.559],.003)
+ s.link(alloy,[0,.617,-.192],[0,.627,-.201],.029)
+ s.link(trim,[0,.648,-.276],[0,.696,-.322],.024)
+ s.link(trim,[0,.813,.161],[0,.83,.163],.024)
+ s.soft(red,.026,.032,.016,.005,0,.892,.212)
+ // The stand folds out to the left of the chain stay. Its foot sits
+ // on the ground with the frame rolled towards it.
+ s.link(trim,[-.043,.31,.277],[-.229,.048,.383],.011,.007)
+ s.link(alloy,[-.052,.312,.24],[-.056,.316,.291],.016)
+ s.soft(rubber,.032,.019,.053,.006,-.229,.043,.383,.18)
+}
 function furniture(kind,seed){
  const s=new Shape(),r=rand(seed*7)
- if(kind==='bike')bicycle(s)
+ if(kind==='bike')parkedBike(s,seed)
  if(kind==='bench'){
   for(const i of sides){
     for(const z of sides)s.link(trim,[i*.225,-.139,z*.739],[i*.168,.461,z*.739],.029)
     s.link(trim,[-.216,.412,i*.739],[.235,.414,i*.739],.026)
     s.link(trim,[-.216,.416,i*.739],[-.293,.913,i*.739],.027)
   }
-  for(let j=0;j<4;j++)s.box(end,.113,.053,1.87,j*.126-.184,.474,0)
-  for(let j=0;j<2;j++)s.box(end,.044,.136,1.87,-.221-.025*j,.679+j*.159,0,0,.146)
+  const slat=()=>finish(10,mult(end,.81+.14*r()))
+  const pin=[.247,.254,.264]
+  for(let j=0;j<4;j++){
+    const x=j*.126-.184
+    s.soft(slat(),.113,.053,1.87,.006,x,.474,0)
+    for(const i of sides)s.tube(pin,.009,.005,x,.501,i*.739)
+  }
+  for(let j=0;j<2;j++){
+    const x=-.221-.025*j,y=.679+j*.159
+    s.soft(slat(),.044,.136,1.87,.006,x,y,0,0,0,.146)
+    for(const i of sides)s.tube(pin,.011,.008,x+.022,y,i*.739,0,0,pi/2)
+  }
+  s.link(trim,[-.14,.381,-.758],[-.14,.381,.758],.023)
  }
  if(kind==='terrace'){
-  const cloth=[.701,.152,.093]
-  s.tube(trim,.054,.78,0,.37,0)
-  s.tube(wood,.583,.071,0,.779,0)
-  s.tube(end,.027,2.52,0,1.26,0)
-  s.tube(cloth,1.268,.416,0,2.338,0,0,0,0,.063,10)
-  s.tube(cloth,1.269,.106,0,2.085,0,0,0,0,1.269,10)
-  s.tube(ivory,1.27,.022,0,2.046,0,0,0,0,1.27,10)
-  s.ball(end,.056,.075,.056,0,2.57,0)
-  for(const i of sides){
-    for(const j of sides){
-     s.link(trim,[j*.194,-.155,i*.598],[j*.194,.443,i*.97],.018)
-     s.link(trim,[j*.194,-.155,i*.978],[j*.194,.443,i*.593],.018)
-     s.link(trim,[j*.194,.426,i*.963],[j*.194,.948,i*1.065],.018)
-    }
-    for(let k=0;k<4;k++)s.box(end,.449,.039,.084,0,.452,i*(.632+k*.098))
-    for(let k=0;k<2;k++)s.box(end,.449,.099,.042,0,.758+k*.116,i*(1.021+.025*k))
-  }
+  const group=new Batch()
+  cafe(group,group,{at:(x,y,z)=>[x,y,z]},0,()=>{},seed)
+  return group.geom()
  }
  if(kind==='logs'){
   for(let row=0;row<8;row++){
@@ -143,37 +190,67 @@ function label(stage,sec,base,y,width,offset,title,colour='#eee3c5',bg='#3c3027'
 }
 // Who has come up the pass today, in the order of the places.
 const PARK=[['golf','white'],['passat','grey'],['astra','red'],['t3'],['defender','green'],['aclass','silver'],['passat','blue'],['golf','black'],['p930','brown'],['t3'],['defender','sand'],['aclass','grey'],['passat','white'],['golf','blue'],['astra','silver'],['passat','brown'],['golf','silver'],['aclass','black'],['p930','silver'],['passat','black'],['defender','white'],['golf','grey'],['astra','blue']]
-export function yards(stage,data){
- const material=stockMaterial(stage),camper=stockMaterial(stage,stage.u.camper.value),lots=new Batch()
+export function yards(stage,data,buildings){
+ const material=stockMaterial(stage),lots=new Batch()
+ const contact=new Batch()
  let count=0
- for(const [kind,s,l,x,y,z,yaw,grade,bank,v] of data.yards[1]){
-  const car=kind==='car'
+ const land=(x,z)=>stage.world.land(x,z)
+ for(const [kind,s,l,x,y,z,yaw,grade,bank] of data.yards[1]){
+  const car=kind==='car',plaza=kind==='fountain'
   const [name,paint]=car?PARK[count++%PARK.length]:[],g=car?parked(data.parked,name,paint):[furniture(kind,s)]
+  const pad=car&&s<1000||plaza||kind==='trailer'
+  const along=[Math.cos(yaw),grade,Math.sin(yaw)],side=[-along[2],bank,along[0]]
+  const paved=(X,Z)=>y+.04+(X-x)*(grade*along[0]+bank*side[0])+(Z-z)*(grade*along[2]+bank*side[2])
+  const surface=pad?paved:land
+  const fit=car?park(g[0],surface,x,y,z,yaw,grade,bank):null
+  const bay=car?{id:count-1,x,y:fit.y,z}:null
+  const paintwork=car?stockMaterial(stage,name==='t3'?stage.u.camper.value:null,bay):material
   for(const [far,shape] of g.entries()){
-  const m=new T.Mesh(shape,name==='t3'?camper:material)
-  const flip=l>0&&['bench','laundry','logs'].includes(kind)?Math.PI:0
-  m.position.set(x,y+(car&&s<1000||kind==='trailer'?.044:car?-.011:0),z)
-  m.rotation.set(Math.atan(grade),-Math.PI/2-yaw+flip,Math.atan(bank)+(kind==='bike'?.137:0),'YXZ')
-  m.layers.enable(1);m.renderOrder=1;stage.scene.add(m)
-  if(car)stage.chunk(m,m.position.clone(),0,far?460:105,far?105:0);else stage.chunk(m,m.position.clone(),5,190)
-  if(!car)for(const k of stage.world.around(x,z,.1))if(k.kind===kind&&!k.mesh){k.mesh=m;k.s=s}
+    const m=new T.Mesh(car?fit.adapt(shape):shape,kind==='terrace'?buildings:paintwork)
+    m.position.set(x,y,z)
+    if(car){
+      if(!far)fitCabin(m,name,material,stockMaterial(stage,null,bay,true))
+      m.position.y=fit.y
+      m.rotation.copy(fit.rot)
+      stage.chunk(m,m.position.clone(),0,far?460:105,far?105:0)
+    }else{
+      const flip=l>0&&['bench','laundry','logs'].includes(kind)?Math.PI:0
+      if(pad)m.position.y+=.04
+      const dir=flip?-1:1
+      m.rotation.set(Math.atan(grade)*dir,-Math.PI/2-yaw+flip,Math.atan(bank)*dir,'YXZ')
+      if(kind==='bike'||kind==='bench'||kind==='terrace'){
+        const h=t=>land(x+t*along[0],z+t*along[2])
+        const r=kind==='bike'?.5:.74
+        const rise=(h(r)-h(-r))/(2*r)
+        m.position.y=(h(r)+h(-r))*.5-.004
+        m.rotation.x=Math.atan(rise)*dir
+        if(kind==='bike'){
+          const cross=t=>land(x+t*side[0],z+t*side[2])
+          m.rotation.z=.16+Math.atan((cross(.24)-cross(-.24))/.48)
+        }else m.rotation.z=0
+      }
+      stage.chunk(m,m.position.clone(),5,190)
+      for(const k of stage.world.around(x,z,.1))if(k.kind===kind&&!k.mesh){k.mesh=m;k.s=s}
+    }
+    m.layers.enable(1);m.renderOrder=1;stage.scene.add(m)
   }
-  if(car&&s<1000||kind==='fountain'||kind==='trailer'){
-    const plaza=kind==='fountain'
-    const along=[Math.cos(yaw),grade,Math.sin(yaw)],side=[-along[2],bank,along[0]]
+  if(car)underbody(contact,fit,surface,x,z,yaw)
+  if(pad){
     const d=plaza?10.6:5.15,w=plaza?5.36:3.71
-    const n=Math.floor(d/.447),k=Math.floor(w/.331)
-    for(let j=0;j<n;j++)for(let i=0;i<k;i++){
-      const a=add(add([x,y-.094,z],along,d*((j+.5)/n-.5)),side,w*((i+.5)/k-.5))
-      obox(lots,a,mult(side,w/k*.496),[0,.134,0],mult(along,d/n*.498),mult(stone,.98+.02*Math.sin(i*74+j*9.212)))
+    const corner=(a,b,h=0)=>add(add([x,y+.04+h,z],along,a*d/2),side,b*w/2)
+    const a=corner(-1,-1),b=corner(1,-1),c=corner(1,1),e=corner(-1,1)
+    lots.quad(a,b,c,e,[.924,.937,.94],d,w,0,9)
+    // Border slabs cover the approach to a bay even on a steep driveway.
+    for(const [p,q,len] of [[a,b,d],[b,c,w],[c,e,d],[e,a,w]]){
+      lots.quad(p,q,add(q,[0,-.52,0]),add(p,[0,-.52,0]),[.813,.827,.85],len,-.52,s,-.046)
     }
   }
  }
- const paving=lots.mesh(stage.solids[0],stage.scene,false)
+ contact.mesh(shader(stage.u,contactShade,undefined,{side:T.FrontSide,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),stage.scene,false)
+ const paving=lots.mesh(stage.solids[11],stage.scene,false)
+ stage.meadow.exclude(paving.geometry)
  stage.chunk(paving,paving.geometry.boundingSphere.center,175,370)
  for(const [p,s,d,k,vs,w,r,sections] of data.buildings){
-  if(s===11019)label(stage,sections[21],p[1],4.63,9.25,.211,'HOTEL STEINGLETSCHER','#352e28','#e7e2d5')
-  if(s===10986)label(stage,sections[0],p[1],3.39,5.47,.201,'ALP  STEINGLETSCHER')
   if(s===16033)label(stage,sections[3],p[1],2.181,6.214,.226,'SUSTENPASS   ·   2224 m')
   if(s===500&&d>15)label(stage,sections[4],p[1],3.62,4.676,.19,'GASTHOF  GADMEN')
  }

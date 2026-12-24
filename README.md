@@ -42,7 +42,7 @@ How it is made: [DESIGN.md](DESIGN.md), [WORLD.md](WORLD.md), [LIGHT.md](LIGHT.m
 
 **Land:** © swisstopo. swissTLM3D, swissBUILDINGS3D, swissALTI3D, swissALTIRegio, swissSURFACE3D, swissNAMES3D and SWISSIMAGE, under the [terms for free geodata](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices), processed for this game.
 
-**Surfaces and plants:** scans from [Poly Haven](https://polyhaven.com), CC0.
+**Surfaces and plants** use CC0 scans from [Poly Haven](https://polyhaven.com) and [Birch bark from Denmark](https://commons.wikimedia.org/wiki/File:Birch_bark_from_Denmark.jpg) by WiseMan42 (CC0).
 
 **Parked cars:** models from Sketchfab, by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse). All were simplified, recoloured and given other plates.
 

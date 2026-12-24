@@ -5,6 +5,12 @@ export const damp=(a,b,rate,dt)=>mix(a,b,1-Math.exp(-rate*dt))
 export const angle=a=>a-Math.round(a/(2*Math.PI))*Math.PI*2
 export const STATIONS=[241,11762,14798,15705]
 export const SUMMIT=16101
+// Paired village signs for each approach, also read by the dashboard.
+export const gadmenSigns={up:[253,706],down:[710,257]}
+export function postedLimit(s,dir){
+ const [enter,exit]=dir>0?gadmenSigns.up:gadmenSigns.down
+ return (s-enter)*dir>=0&&(exit-s)*dir>0?50:null
+}
 export const STRIDE=14
 export class Road {
   constructor(data,spans) {
@@ -12,6 +18,16 @@ export class Road {
     this.end=data.length/STRIDE-1
     this.spans=spans
     this.tunnels=spans.filter(span=>span[2]==='Tunnel')
+  }
+  // The wall bake, the rendered edges and the vehicle all need the same
+  // easing and the same threshold where two neighbouring drives meet.
+  setOpenings(junctions){
+    this.openings=[new Float32Array(this.end+1),new Float32Array(this.end+1)]
+    for(const [s,side,r] of junctions){
+      const row=this.openings[side>0?1:0]
+      for(let i=Math.max(0,s-9);i<Math.min(s+10,row.length);i++)
+        row[i]=Math.max(row[i],smooth(r+2.25,r+.24,Math.abs(i-s)))
+    }
   }
   val(s,j) {
     const d=clamp(s,0,this.end-1e-4),i=(d|0)*STRIDE

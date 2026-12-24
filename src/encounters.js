@@ -1,6 +1,8 @@
 import * as T from 'three'
+import {cow,poll,bellAt,legAt} from './world/cattle.js'
 import {Shape,stockMaterial,finish,wheel,glass,chrome,signal,white,red,yellow,orange,trim,rubber,coal,alloy,ivory,rim} from './stock.js'
 
+export {cow}
 export const SIZE={bus:{long:5.3,wide:1.28},rider:{long:.85,wide:.3},cow:{long:1.3,wide:.42},plough:{long:4.6,wide:1.5}}
 const pi=Math.PI,sides=[-1,1]
 function windshield(s,z,y,w,h,angle){
@@ -153,8 +155,8 @@ function plough(){
 
 // A light road frame, dropped bars, bottle and a helmeted climber. Both leg
 // meshes are in hip-local coordinates to keep the gameplay animation contract.
-export function bicycle(s){
- const frame=finish(5,[.714,.123,.065])
+export function bicycle(s,colour){
+ const frame=finish(5,colour??[.714,.123,.065])
  for(const z of [-.5,.5]){
   s.ring(rubber,.332,.016,0,.348,z,0,pi/2,0,54)
   s.ring(trim,.308,.011,0,.348,z,0,pi/2,0,54)
@@ -185,7 +187,7 @@ export function bicycle(s){
  s.ring(alloy,.105,.009,.057,.296,.008)
  s.ring(coal,.064,.005,.051,.348,.5)
  s.link(coal,[.058,.399,.004],[.058,.409,.5],.004)
- s.link(coal,[.058,.194,.004],[.058,.286,.5],.004)
+ if(!colour)s.link(coal,[.058,.194,.004],[.058,.286,.5],.004)
  s.tube(alloy,.023,.171,0,.296,.008,0,0,pi/2)
 }
 function rider(){
@@ -236,53 +238,6 @@ function rider(){
  crank.tube(trim,.011,.061,0,-.17,0,0,0,pi/2)
  return {body:s.geometry(),leg:leg.geometry(),shin:shin.geometry(),foot:foot.geometry(),crank:crank.geometry()}
 }
-export function cow(){
- const s=new Shape(),tan=finish(6,[.578,.397,.264]),brown=finish(6,[.344,.213,.137]),cream=finish(6,[.791,.737,.628]),pink=finish(6,[.713,.485,.434])
- const hide=finish(7,[.48,.3,.2])
- s.loft(hide,[[-.832,1.116,.114,.134],[-.641,1.038,.248,.292],[-.482,1.006,.311,.385],[-.151,.979,.369,.406],[.197,.965,.391,.417],[.492,1.002,.363,.381],[.69,1.035,.316,.329],[.831,1.032,.18,.229],[.863,1.06,.071,.122]],40)
- s.ball(hide,.223,.261,.387,0,1.16,-.647,.617)
- s.ball(pink,.146,.124,.194,0,.642,.421)
- for(const side of sides){
-  s.ball(tan,.142,.279,.224,side*.206,.955,.543,.251)
-  s.ball(hide,.118,.24,.161,side*.224,.922,-.442)
-  for(const z of [.348,.478])s.tube(pink,.017,.074,side*.066,.522,z,0,0,0,.024)
- }
- s.line(tan,[[0,1.286,.691],[.034,1.09,.848],[.092,.761,.875],[.121,.526,.868]],.027)
- s.ball(brown,.042,.132,.044,.126,.45,.865,.106)
- s.ring([.209,.097,.052],.235,.035,0,1.178,-.705,.622,0,0)
- s.tube([.63,.442,.139],.083,.133,0,.868,-.798,0,0,0,.046)
- s.ball(coal,.022,.023,.026,0,.79,-.798)
- const head=new Shape()
- head.loft(cream,[[-.428,-.139,.086,.073],[-.361,-.122,.115,.084],[-.239,-.048,.119,.129],[-.121,.008,.153,.168],[.001,.025,.165,.173],[.105,.019,.082,.107]])
- head.ball([.42,.302,.276],.119,.075,.071,0,-.134,-.421)
- for(const side of sides){
-   head.ball(cream,.032,.049,.068,.129*side,.036,-.119)
-   head.ball(brown,.013,.017,.034,.151*side,.035,-.158,.17,side*-.34)
-   head.ball([.095,.06,.042],.011,.011,.024,.157*side,.034,-.159,.14,side*-.29)
-   head.ball(coal,.005,.004,.014,.165*side,.034,-.159)
-   head.ball([.653,.624,.574],.002,.002,.003,.168*side,.039,-.164)
-   head.line(tan,[[.145*side,.028,-.19],[.165*side,.048,-.166],[.164*side,.047,-.146],[.153*side,.036,-.122]],.006)
-   head.ball(coal,.016,.012,.013,side*.061,-.12,-.474)
-   head.ball(tan,.108,.043,.054,side*.213,.105,.003,0,side*.234,side*.218)
-   head.ball(pink,.077,.022,.024,side*.22,.099,-.033,0,.11,side*.219)
-   head.box(yellow,.057,.071,.011,side*.243,.046,-.032)
-   head.link(cream,[side*.109,.136,-.014],[side*.189,.212,.021],.039,.021)
-   head.link(brown,[side*.189,.212,.021],[side*.202,.274,-.018],.022,.003)
- }
- head.link(brown,[-.072,-.172,-.467],[.072,-.172,-.467],.006)
- const limbs=[]
- for(const z of [-.45,.556]){
-   const l=new Shape(),rear=z>0,knee=rear?.129:-.049
-   l.link(tan,[0,0,0],[0,-.315,knee],rear?.123:.094,.064)
-   l.ball(tan,.065,.093,.067,0,-.31,knee)
-   l.link(cream,[0,-.313,knee],[0,-.684,.015],.058,.041)
-   l.ball(cream,.046,.052,.054,0,-.666,.018)
-   l.link(brown,[0,-.675,.019],[0,-.76,-.008],.04,.051)
-   for(const i of sides)l.soft(coal,.054,.084,.137,.021,i*.028,-.778,-.028)
-   limbs.push(l.geometry())
- }
- return {body:s.geometry(),head:head.geometry(),limbs}
-}
 const MAKE={bus,rider,cow,plough}
 export class Models{
  constructor(stage){
@@ -300,8 +255,9 @@ export class Models{
    mesh(parts.body)
    const legs=parts.leg?sides.map(i=>mesh(parts.leg,i*.09,1,.15)):null
    const wheels=parts.wheels?.map(({geometry,x,y,z})=>mesh(geometry,x,y,z))
-   const head=parts.head?mesh(parts.head,0,1.346,-.805):null
-   const limbs=parts.limbs?.flatMap((g,k)=>sides.map(i=>mesh(g,.2*i,.82,k?.556:-.45)))
+   const head=parts.head?mesh(parts.head,...poll):null
+   if(parts.tail){mesh(parts.tail);mesh(parts.strap);mesh(parts.bell,...bellAt)}
+   const limbs=parts.limbs?.flatMap((g,k)=>sides.map(i=>mesh(g,.2*i,.82,legAt[k])))
    const pedals=legs?.map((leg,i)=>{
      leg.matrixAutoUpdate=false
      return {leg,shin:mesh(parts.shin),shoe:mesh(parts.foot),crank:mesh(parts.crank,.066*sides[i],.296,.008)}

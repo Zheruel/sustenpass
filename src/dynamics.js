@@ -3,6 +3,8 @@ import {grip,PEAK,SURFACE} from './physics/tyre.js'
 import {Edges} from './physics/edges.js'
 import {Damage} from './physics/damage.js'
 import {gearbox} from './physics/gearbox.js'
+import {updateInstruments} from './physics/instruments.js'
+import {boundary,kerbLevel} from './margin.js'
 
 // A car as a body in space on four springs. World: x east, y up, z south.
 // The body knows three directions: F forward, R right, U up. Positive yaw,
@@ -32,7 +34,7 @@ const move=(x,y,v)=>x+clamp(y-x,-v,v)
 
 export class Vehicle{
  constructor(road,s=STATIONS[0]){
-  this.road=road;this.auto=true
+  this.road=road;this.auto=true;this.odometer=0;this.runtime=0
   // 2 helps, 1 lets the tail out and catches a spin, 0 is up to you.
   this.assist=2
   this.field=null;this.folk=null;this.wetGrip=1
@@ -48,6 +50,7 @@ export class Vehicle{
   const p=this.road.position(s,lateral)
   Object.assign(this,{s,x:p.x,y:p.y,z:p.z,lateral,yaw:p.h+(dir===1?0:Math.PI),direction:dir,
    u:velocity,v:0,r:0,ax:0,ay:0,pitch:0,roll:0,bob:0,grade:p.grade*dir,bank:p.bank*dir,
+   oil:91,coolant:86,range:485,
    gear:1,rpm:950,shiftLeft:0,shiftTime:0,shiftSerial:this.shiftSerial||0,shiftKind:0,shiftCooldown:0,paddle:0,queued:0,queuedFor:0,pulled:0,high:0,settling:0,redline:0,blip:0,pop:0,crackle:0,lastGas:0,
    shift:{serial:this.shiftSerial||0,from:1,to:1,manual:false,down:false,rpmFrom:950,rpmTo:950,age:9},limiter:0,limitRest:0,throttle:0,brake:0,footGas:0,footBrake:0,
    steer:0,steerInput:0,steerV:0,analog:false,steerRear:0,wheelSpin:0,slip:0,skid:0,slide:0,tc:0,tcCut:0,abs:0,esc:0,
@@ -91,6 +94,7 @@ export class Vehicle{
  restore(a){
   this.reset(a.s,a.direction,a.u,a.lateral)
   for(const k of ['x','y','z','yaw','u','v','r','ax','ay','pitch','roll','bob','grade','bank','gear','rpm','steer','steerInput','throttle','brake','travel','hop','vy','away'])this[k]=a[k]
+  for(const k of ['odometer','runtime','coolant','oil','range'])this[k]=a[k]
   this.P[0]=a.cx;this.P[1]=a.cy;this.P[2]=a.cz;this.q[0]=a.q0;this.q[1]=a.q1;this.q[2]=a.q2;this.q[3]=a.q3;const l=Math.hypot(...this.q)||1;for(let i=0;i<4;i++)this.q[i]/=l
   this.V[0]=a.v0;this.V[1]=a.v1;this.V[2]=a.v2;this.W[0]=a.w0;this.W[1]=a.w1;this.W[2]=a.w2;this.axes()
   for(let i=0;i<4;i++){this.axleMotion[i]=a.axleMotion[i];this.wheels[i].w=a.axleSpeeds[i]/WR[i]}
@@ -101,34 +105,48 @@ export class Vehicle{
  // ---- What the driver does -------------------------------------------------
  /** Keys are on or off, a foot is not. */
  feet(gas,stop,dt){
-  this.footGas=gas>this.footGas?Math.min(gas,Math.max(this.footGas,.22)+dt*4.6):Math.max(gas,this.footGas-dt*12)
-  this.footBrake=stop>this.footBrake?Math.min(stop,Math.max(this.footBrake,.3)+dt*5):Math.max(stop,this.footBrake-dt*12)
+  this.footGas=gas>this.footGas?Math.min(gas,Math.max(this.footGas,.24)+dt*6.4):Math.max(gas,this.footGas-dt*12)
+  this.footBrake=stop>this.footBrake?Math.min(stop,Math.max(this.footBrake,.25)+dt*7.1):Math.max(stop,this.footBrake-dt*12)
   return [this.footGas,this.footBrake]
  }
  steering(input,dt){
   const speed=Math.hypot(this.u,this.v),val=clamp(input.steer||0,-1,1),pilot=!!input.pilot
   this.analog=!!input.analog||pilot
-  if(input.analog){const was=this.steerInput;this.steerInput=damp(this.steerInput,val,20,dt);this.steerV=(this.steerInput-was)/dt}
-  else{
-   // A key moves the hands, and hands have mass. They work slower the
-   // faster the car is, and quickest back to the middle or against a slide.
-   const back=val===0||val*this.steerInput<0,w=back?17:mix(15,8.5,smooth(14,55,speed))
-   this.steerV+=((val-this.steerInput)*w*w-2*w*this.steerV)*dt
-   this.steerInput=clamp(this.steerInput+this.steerV*dt,-1,1)
+  const fast=smooth(12,48,speed)
+  const was=this.steerInput
+  if(this.analog){
+   this.steerInput=damp(was,val,26,dt)
+   this.steerV=0
+  }else{
+   // Short presses need a small angle immediately, and no further
+   // wind-up after release. Move through centre faster on reversals.
+   const back=val===0||val*was<0
+   const rate=back?30:mix(19,13,fast)
+   if(this.steerV*(val-was)<0)this.steerV=0
+   this.steerV+=((val-was)*rate*rate-2*rate*this.steerV)*dt
+   this.steerInput=clamp(was+this.steerV*dt,-1,1)
   }
   let rack
   if(pilot)rack=input.rack
   else{
-   // Full lock asks the front tyres for all they have at this speed, and a
-   // touch more. Slower than that it is simply the end of the rack.
-   const most=Math.min(.60,Math.atan(WHEELBASE*12.4/(speed*speed+14))+.062)
-   rack=this.steerInput*most
+   // The wheelbase sets lock for hairpins. At speed the extra angle
+   // works the front tyres up to their peak without scrubbing past it.
+   const most=Math.min(.60,Math.atan(WHEELBASE*12.6/(speed*speed+13))+.059)
+   const hand=this.steerInput
+   const request=this.analog?hand:hand*mix(.83+.17*hand*hand,.61+.39*hand*hand,fast)
+   rack=request*most
    if(this.u>4){
-    // Where the front axle really goes. In a slide the wheels are drawn
-    // there by themselves: let go and they point along the road.
-    const course=Math.atan2(this.v+A*this.r,this.u),beta=Math.atan2(this.v,this.u),loose=smooth(.055,.16,Math.abs(beta))*smooth(4,9,this.u)
-    rack+=course*loose*[.85,.80,.8][this.assist]
-    if(this.assist){const lim=PEAK.front*(this.assist===2?1.12:1.4);rack=mix(rack,clamp(rack,course-lim,course+lim),smooth(7,14,this.u))}
+    const course=Math.atan2(this.v+A*this.r,this.u),beta=Math.atan2(this.v,this.u)
+    const loose=smooth(.046,.145,Math.abs(beta))*smooth(4,9,this.u)
+    // Let caster carry the rack into a slide. When the driver already
+    // countersteers, blend the two corrections instead of adding both.
+    const counter=smooth(0,.85,request*Math.sign(beta))
+    if(this.assist)rack*=1-loose*counter*.54
+    rack+=course*loose*(this.assist?.91:.85)
+    if(this.assist){
+     const lim=PEAK.front*(this.assist===2?1.07:1.19)
+     rack=mix(rack,clamp(rack,course-lim,course+lim),smooth(7,14,this.u))
+    }
    }
   }
   rack+=this.damage.pull*smooth(1,8,speed)
@@ -142,19 +160,31 @@ export class Vehicle{
  ground(x,z,o,guess=this.s){
   const p=this.road.locate(x,z,guess,this.probeP),l=Math.abs(p.lateral),f=this.field
   const end=(p.s<.01||p.s>this.road.end-.02)&&Math.abs((x-p.x)*p.c+(z-p.z)*p.sn)>.3
-  if(!f||p.tunnel||l<p.width&&!end){
-   o.y=p.y+p.bank*p.lateral+this.texture(p.s,p.lateral,!!p.tunnel)
-   const nx=p.bank*p.sn-p.grade*p.c,nz=-p.grade*p.sn-p.bank*p.c,k=1/Math.hypot(nx,1,nz);o.nx=nx*k;o.ny=k;o.nz=nz*k
+  const beyond=l-p.width,side=Math.sign(p.lateral)
+  const walk=!end&&!p.tunnel&&beyond>=0&&beyond<1.48&&boundary(this.road,p.s,side)===7
+  if(!f||p.tunnel||l<p.width&&!end||walk){
+   let rise=this.texture(p.s,p.lateral,!!p.tunnel),grade=p.grade
+   if(walk){
+     const i=Math.floor(p.s),a=kerbLevel(this.road,i,side),b=kerbLevel(this.road,i+1,side)
+     // A tyre rolls up the eased arris, then settles on the paving behind.
+     const up=smooth(.018,.169,beyond)
+     rise=mix(rise,mix(a,b,p.s-i)-.015*smooth(.25,.292,beyond),up)
+     grade+=(b-a)*up
+   }
+   o.y=p.y+p.bank*p.lateral+rise
+   const nx=p.bank*p.sn-grade*p.c,nz=-grade*p.sn-p.bank*p.c,k=1/Math.hypot(nx,1,nz);o.nx=nx*k;o.ny=k;o.nz=nz*k
    o.surface=SURFACE.road;o.lat=p.lateral;return o
   }
-  let y=f.height(x,z);if(y<-1e3)y=p.y
-  const e=.45;let a=f.height(x+e,z),b=f.height(x,z+e);if(a<-1e3)a=y;if(b<-1e3)b=y
-  const kind=l<p.width+.85&&!end?'gravel':this.under==='road'?'gravel':this.under,sf=SURFACE[kind]||SURFACE.grass
+  let y=f.height(x,z,this.y);if(y<-1e3)y=p.y
+  const e=.45;let a=f.height(x+e,z,this.y),b=f.height(x,z+e,this.y);if(a<-1e3)a=y;if(b<-1e3)b=y
+  const margin=l<p.width+.85&&!end
+  const wet=!margin&&f.waterDepth?.(x,z,this.y)>.026
+  const paving=f.paving?.(x,z,this.y)
+  const kind=wet?'water':paving||(margin||this.under==='road'||this.under==='water'?'gravel':this.under)
+  const sf=SURFACE[kind]||SURFACE.grass
   const rough=sf.bump*(Math.sin(x*2.1+Math.sin(z*1.3))*.6+Math.sin(z*2.7+x*.9)*.4+.5*Math.sin(x*5.3-z*4.1))
   const nx=(y-a)/e,nz=(y-b)/e,k=1/Math.hypot(nx,1,nz)
   o.y=y+rough;o.nx=nx*k;o.ny=k;o.nz=nz*k;o.surface=sf;o.lat=p.lateral
-  // A kerb and the pavement behind it.
-  if(!end&&l<p.width+1.6&&l>p.width+.1&&(p.lateral<0?p.left:p.right)===7)o.y=Math.max(o.y,p.y+p.bank*p.lateral+.12*smooth(.08,.16,l-p.width))
   return o
  }
  /** The tarmac itself: waves, patches, frost heave. It belongs to the place,
@@ -303,19 +333,27 @@ export class Vehicle{
    q.hold=clamp(q.hold+(over>0?-Math.min(38,14+over*30):9)*dt,.06,1);if(this.brake>.1&&q.hold<.97)busy=1
   }
   this.abs=damp(this.abs,busy,busy?30:9,dt)
-  const loose=this.calmEsc>.1,spin=Math.max(w[2].on?Math.abs(w[2].kx):0,w[3].on?Math.abs(w[3].kx):0),wide=Math.max(w[2].rho,w[3].rho),lim=loose?3.2:assist===2?1.25:assist?3:99
-  const over=this.throttle>.05?Math.max(spin-lim,assist===2&&!loose?(wide-1.12)*smooth(.25,.6,spin):-1):-1
+  const loose=this.calmEsc>.1,spin=Math.max(w[2].on?Math.abs(w[2].kx):0,w[3].on?Math.abs(w[3].kx):0),wide=Math.max(w[2].rho,w[3].rho),lim=loose?2.45:assist===2?1.25:assist?1.68:99
+  const over=assist&&this.throttle>.05?Math.max(spin-lim,assist===2&&!loose?(wide-1.12)*smooth(.25,.6,spin):-1):-1
   this.tcCut=clamp(this.tcCut+(over>0?Math.min(16,over*22):-3.2)*dt,0,.94);this.tc=damp(this.tc,smooth(.04,.3,this.tcCut),14,dt)
   // Stability. The handbrake says that the slide is wanted.
-  const sway=Math.abs(Math.atan2(this.v,Math.max(2,this.u)))
-  this.calmEsc=this.hand>.3?1:sway>.14&&this.throttle>.35?this.calmEsc:Math.max(0,this.calmEsc-dt*1.6)
+  const beta=Math.atan2(this.v,Math.max(2,this.u))
+  const holding=Math.abs(beta)>.16&&this.throttle>.35&&this.steerInput*beta<-.1
+  this.calmEsc=this.hand>.3?1:Math.max(0,this.calmEsc-dt*(holding?.46:1.9))
   this.moment=0;this.esc=0
   if(assist&&this.u>5&&this.hop===0){
-   const beta=Math.atan2(this.v,this.u),play=smooth(0,.5,this.calmEsc),free=mix(assist===2?.105:.34,assist===2?.42:.52,play),ref=clamp(this.u*Math.tan(this.steer)/(WHEELBASE*(1+.0016*this.u*this.u)),-13/this.u,13/this.u)
-   const off=assist===2?1:.85,slide=Math.sign(beta)*Math.max(0,Math.abs(beta)-free),err=this.r-ref,run=err*-beta>0?1:.15
-   const m=clamp(slide*52000*run-(err*mix(assist===2?3600:0,0,play)*smooth(.10,.5,Math.abs(err))+(slide?this.r*5200*run:0)),-9000,9000)*off*smooth(5,11,this.u)
+   const road=assist===2,play=smooth(0,.68,this.calmEsc)
+   const free=mix(road?.071:.134,road?.31:.42,play)
+   // Sideslip grows when the chassis turns faster than its velocity.
+   // Damping this difference also arrests the swing as the tyres regrip.
+   const rate=clamp(this.ay/this.u-this.r,-2,2)
+   const predicted=beta+.105*rate
+   const beyond=predicted-clamp(predicted,-free,free)
+   const active=smooth(.025,free,Math.abs(beta))
+   const catchRate=rate*active*mix(road?5900:4600,2500,play)
+   const m=clamp(beyond*(road?57000:46000)+catchRate,-9000,9000)*smooth(5,11,this.u)
    this.moment=m;this.esc=smooth(900,4200,Math.abs(m))
-   if(assist===2&&this.esc>.3&&play<.1)this.tcCut=Math.max(this.tcCut,.5*this.esc*off)
+   if(play<.1&&this.esc>.3)this.tcCut=Math.max(this.tcCut,(road?.56:.35)*this.esc)
   }
  }
  // ---- One step -------------------------------------------------------------
@@ -393,6 +431,7 @@ export class Vehicle{
    this.ax=damp(this.ax,clamp(f[0]*cs+f[2]*sn,-30,16),16,dt);this.ay=damp(this.ay,clamp(-f[0]*sn+f[2]*cs,-24,24),18,dt)
    for(const q of wheels){this.axleSpeeds[q.i]=q.w*WR[q.i];this.axleMotion[q.i]+=dt*q.w}
    this.wheelSpeed=(this.axleSpeeds[2]+this.axleSpeeds[3])/2;this.spinAngle+=this.wheelSpeed*dt/RR;this.travel+=speed*dt
+   updateInstruments(this,speed,dt)
   }
   // Where on the road.
   let p=road.locate(this.x,this.z,this.s,this.path)
@@ -403,7 +442,7 @@ export class Vehicle{
   const side=Math.abs(p.lateral)
   this.away=this.past>1||!p.tunnel&&(this.away?side>p.width+.1:side>p.width+1.3)
   if(side<p.width+.2&&!(this.past>.3)||p.tunnel)this.under='road'
-  else if(this.field&&(this.lookAt=(this.lookAt||0)+1)%6===0){this.under=this.field.surface(this.x,this.z);if(this.under==='snow')this.under='grass';if(this.past&&this.under==='road')this.under='gravel'}
+  else if(this.field&&(this.lookAt=(this.lookAt||0)+1)%6===0){this.under=this.field.surface(this.x,this.z,this.y);if(this.under==='snow')this.under='grass';if(this.past&&this.under==='road')this.under='gravel'}
   if(dt){
    const on=wheels.filter(q=>q.on).length,rough=wheels.reduce((s,q)=>s+(q.on?q.surface.soft:0),0)/4
    this.rough=damp(this.rough,rough,14,dt)

@@ -58,7 +58,10 @@ export function bodies(meshes,check=true){
    const N=new T.Matrix3().getNormalMatrix(o.matrixWorld)
    const {position,normal,kind,uv,color}=o.geometry.attributes
    const index=o.geometry.index
-   const n=position.count,ni=index.count
+   // The wheel's exposure-only plugs must not cast into the static
+   // disc channels. Keep all vertices so packed visibility still aligns.
+   const start=o.geometry.drawRange.start
+   const n=position.count,ni=index.count-start
    let points=0,clear=new Map()
    const data=new Float32Array(n*8)
    const cabin=o.name==="dashboard"||o.name==="seats"||o.name==="helmet"
@@ -79,7 +82,7 @@ export function bodies(meshes,check=true){
        clear.set(k,f)
      }
    }
-   const part=[new Uint32Array([key,n,ni,0]),data,new Uint32Array(index.array)]
+   const part=[new Uint32Array([key,n,ni,0]),data,new Uint32Array(index.array.subarray(start))]
    parts.push(...part.map(a=>Buffer.from(a.buffer)))
    count+=n;ntri+=ni/3
    console.log(key,o.name,n,ni/3,points||'')

@@ -1,5 +1,5 @@
 import {angle,clamp,smooth,STRIDE} from '../route.js'
-import {boundary,roadGap,run} from '../margin.js'
+import {boundary,linkedGuide,railOnBridge,roadGap,run} from '../margin.js'
 // What stands beside the road, and what it can take. A rail bends until its
 // posts shear; masonry holds longer and then goes all at once; rock does not
 // care. most: newtons before it gives way, limit: metres before it is gone.
@@ -8,6 +8,13 @@ export const WALL={
  2:{name:'parapet',top:.74,most:330e3,limit:.24,mu:.42,e:.08,wide:2.6,thick:.44},
  3:{name:'wall',mu:.40,e:.08},4:{name:'rock',mu:.46,e:.08},
  6:{name:'fence',top:.80,most:36e3,limit:.55,mu:.24,e:.06,wide:3.4,thick:.2}
+}
+const BRIDGE={...WALL[1],top:.98,thick:.15,most:125e3}
+const PIPE={...WALL[1],top:.79,thick:.285,most:84e3,limit:.44}
+function barrier(road,s,side,kind){
+ if(kind===2&&railOnBridge(road,s))return BRIDGE
+ if(kind===8&&linkedGuide(s,side))return PIPE
+ return WALL[kind]
 }
 const TUNNEL={name:'tunnel',mu:.38,e:.08}
 /** What single things can take. */
@@ -32,7 +39,9 @@ export class Edges{
    let kind,q,gap
    if(road.data[i*STRIDE+8]){q=TUNNEL;kind=9;gap=3.705}
    else{
-    kind=this.kind(p.s,side);q=WALL[kind];if(!q)continue
+    kind=this.kind(p.s,side)
+    q=barrier(road,p.s,side,kind)
+    if(!q)continue
     gap=p.width+roadGap(road,p.s,side,.3,kind)+this.bend[side][i]
     const top=q.top??(side<0?p.lh:p.rh),lift=y-(p.y+p.bank*p.lateral);if(lift>top+.05||lift<-.6)continue
     // Where a rail comes out of the ground it is a ramp, not a wall.
@@ -75,20 +84,34 @@ export class Edges{
     else this.log.push({t:now,mark:o,bent:was,soft:true})
     continue
    }
-   const side=h.wall,b=this.bend[side],w=h.q.wide,i0=Math.max(0,Math.ceil(h.s-w)),i1=Math.min(this.road.end,Math.floor(h.s+w)),i=clamp(Math.round(h.s),0,this.road.end)
-   const deep=(h.out?-1:1)*(h.pen)+b[i],old=b.slice(i0,i1+1)
+   const side=h.wall,b=this.bend[side],w=h.q.wide,i=clamp(Math.round(h.s),0,this.road.end)
+   if(this.gone[side][Math.floor(h.s)])continue
+   const deep=(h.out?-1:1)*(h.pen)+b[i]
    if(Math.abs(deep)>h.q.limit){this.tear(c,h,now);continue}
+   const [i0,i1]=this.interval(h,Math.ceil(h.s-w),Math.floor(h.s+w))
+   const old=b.slice(i0,i1+1)
    for(let k=i0;k<=i1;k++){const v=deep*smooth(w,0,Math.abs(k-h.s));if(Math.abs(v)>Math.abs(b[k]))b[k]=v}
    this.log.push({t:now,side,i0,old});this.say({type:'bend',side,a:i0,b:i1,kind:h.kind})
   }
  }
+ interval(h,i0,i1){
+  const side=h.wall
+  i0=Math.max(0,i0);i1=Math.min(this.road.end,i1)
+  // A steel span ends at a masonry abutment, even if both use the same
+  // survey code. Never throw parts across a material change or a drive.
+  const matches=i=>barrier(this.road,i,side,this.kind(i,side))===h.q
+  const centre=Math.floor(h.s)
+  for(let i=centre-1;i>=i0;i--)if(!matches(i)){i0=i+1;break}
+  for(let i=centre+1;i<i1;i++)if(!matches(i)){i1=i;break}
+  return [i0,i1]
+ }
  tear(c,h,now){
   const side=h.wall,g=this.gone[side],b=this.bend[side],fast=Math.hypot(c.V[0],c.V[2]),reach=(h.kind==='parapet'?1.8:3.2)+Math.min(3,fast*.09)
   // Rails come off from joint to joint, walls stone by stone.
-  let i0=Math.floor(h.s-reach),i1=Math.ceil(h.s+reach);if(h.kind==='rail'){i0=Math.floor(i0/4)*4;i1=Math.ceil(i1/4)*4}
-  i0=Math.max(0,i0);i1=Math.min(this.road.end,i1)
+  const length=h.kind==='rail'?4:1
+  const [i0,i1]=this.interval(h,Math.floor((h.s-reach)/length)*length,Math.ceil((h.s+reach)/length)*length)
   this.log.push({t:now,side,i0,gone:g.slice(i0,i1),old:b.slice(i0,i1)})
-  const k=boundary(this.road,h.s,side);for(let i=i0;i<i1;i++)if(boundary(this.road,i,side)===k)g[i]=1
+  g.fill(1,i0,i1)
   this.say({type:'tear',side,a:i0,b:i1,kind:h.kind,s:h.s,vx:c.V[0],vz:c.V[2],x:c.x,z:c.z})
  }
  say(e){this.serial++;this.hear?.(e)}

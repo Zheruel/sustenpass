@@ -88,10 +88,10 @@ export async function collectAssets(renderer,progress){
   const loader=new T.TextureLoader()
   const textures={}
   const maxAniso=renderer.capabilities.getMaxAnisotropy()
-  const names='asphalt asphaltN cracks rock rockN cliff cliffN crag cragT earth earthN wall wallN concrete concreteN wood roof needles valley relief slopes canopy bark crown forest forestN twigs twigsN dry gravel gravelN stony leafy soilH herbs turf turfN shrub shrubN details stones stonesN camper atlas'.split(' ')
+  const names='asphalt asphaltN cracks rock rockN cliff cliffN crag cragT earth earthN wall wallN concrete concreteN wood roof needles valley relief slopes strata talus canopy bark barkN crown forest forestN twigs twigsN leaves dry gravel gravelN stony leafy soilH herbs turf turfN shrub shrubN details stones stonesN camper bays facing frontages atlas'.split(' ')
   const draft=import.meta.env?.DEV&&location.search.includes('sculpt')
-  const binary=['line','shoulder','land0','land1','forest','trees','soundings','flowers','deadfall','scree','boulders','levels','mids','crag',draft?'coach':'vehicle','rival','parked','survey0','survey1']
-  const docs=["spans","buildings","lakes","rapids","junctions","stones","furniture","yards"]
+  const binary=['line','shoulder','land0','land1','forest','stand','trees','sprigs','streams','soundings','flowers','deadfall','scree','boulders','levels','mids','crag',draft?'coach':'vehicle','rival','parked','survey0','survey1']
+  const docs=["spans","buildings","lakes","rapids","junctions","stones","furniture","yards","frontages"]
   let count=0
   const tick=()=>progress(++count/(names.length+binary.length+docs.length))
   const data={}
@@ -100,10 +100,11 @@ export async function collectAssets(renderer,progress){
       const t=new T.Texture(await loadImage(loader,key))
       t.flipY=false
       t.needsUpdate=true
-      if(!['valley','relief','slopes','canopy','details','crown','forest','forestN','twigs','twigsN','herbs','turf','turfN','shrub','shrubN','camper'].includes(key))t.wrapS=t.wrapT=T.RepeatWrapping
-      t.anisotropy=Math.min(maxAniso,['asphalt','asphaltN','wall','concrete','earth','crag','cragT','turf','shrub'].includes(key)?8:2)
+      if(!['valley','relief','slopes','canopy','details','barkN','crown','forest','forestN','twigs','twigsN','leaves','herbs','turf','turfN','shrub','shrubN','camper','bays','facing','frontages'].includes(key))t.wrapS=t.wrapT=T.RepeatWrapping
+      t.anisotropy=Math.min(maxAniso,['asphalt','asphaltN','cracks','wood','roof','cliff','rock','wall','concrete','earth','crag','cragT','turf','shrub'].includes(key)?8:key==='slopes'||key==='valley'?4:2)
       textures[key]={value:t}
-      if(key!=='atlas')renderer.initTexture(t)
+      // These maps are uploaded in the soil array, never as separate maps.
+      if(!['atlas','strata','talus','soilH'].includes(key))renderer.initTexture(t)
       tick()
     }),
     ...binary.map(async key=>{data[key]=await readBytes(key);tick()}),
@@ -117,11 +118,7 @@ export async function collectAssets(renderer,progress){
     const h=road.shoulder[i*2+side]/16
     if(h>1.6){road.data[14*i+kind]=4;road.data[14*i+tall]=Math.min(10.5,h+.25)}else road.data[14*i+kind]=0
   }
-  road.openings=[new Float32Array(road.end+1),new Float32Array(road.end+1)]
-  for(const [s,side,r] of data.junctions){
-    const row=road.openings[side>0?1:0]
-    for(let i=Math.max(0,s-9);i<Math.min(s+10,row.length);i++)row[i]=Math.max(row[i],smooth(r+2.25,r+.24,Math.abs(i-s)))
-  }
+  road.setOpenings(data.junctions)
   return {textures,data,road,land:await landMap('morning')}
 }
 export const common=`
@@ -183,7 +180,7 @@ export const common=`
     // Asked for a blade of grass, not for a pixel.
     return visibility(shadowMapDay,q,bias,vec2(.00039,.00018));
 #else
-    const float d=.0014;
+    const float d=.00084;
     vec3 h=q-vec3(0.,0.,.0058);
     float mid=texture(shadowMapDay,h);
     float w=texture(shadowMapDay,h+vec3(d,d,0.))+texture(shadowMapDay,h+vec3(-d,d,0.))+texture(shadowMapDay,h+vec3(d,-d,0.))+texture(shadowMapDay,h+vec3(-d,-d,0.));
@@ -199,8 +196,9 @@ export const common=`
     return mix(fine,broad*.0625,min(1.,(5.-w-mid)));
 #endif
   }
-  float shadeAt(vec3 world,vec3 n){
-    float slopeShadow=smoothstep(.04,.96,daylight(world).g);
+  float shadeFor(vec3 world,vec3 n,float sunAccess){
+    float slopeShadow=smoothstep(.04,.96,sunAccess);
+    if(slopeShadow<=.0)return 0.;
     float slope=1.-sat(dot(n,sun));
     // The flatter the light, the further a surface has to step away from its
     // own shadow, or the texels of the map draw stripes on it.
@@ -216,6 +214,7 @@ export const common=`
     }
     return slopeShadow*mix(near,far,smoothstep(.36,.498,boundary));
   }
+  float shadeAt(vec3 world,vec3 n){return shadeFor(world,n,daylight(world).g);}
   ${streetLight}
   float lamp(vec3 p){
     vec3 d=p-carPos;
@@ -280,7 +279,9 @@ export const basicVertex=`
     vN=normal;
     vUV=uv;
     vC=color;
-    gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+    // Keep the translation into camera space separate from projection.
+    // Small reveals can be just a few millimetres deep, kilometres from zero.
+    gl_Position=projectionMatrix*(viewMatrix*vec4(vP,1.));
   }`
 export const vary=`
   varying vec2 vUV;
@@ -348,14 +349,20 @@ export class Stage {
     this.optics.attach(this,common)
     const dome=new T.Mesh(new T.SphereGeometry(16000,32,20),shader(this.u,`
       uniform sampler2D skyBefore;uniform vec2 driftBefore;uniform float skyFade;
+      vec4 cloudFilter(sampler2D map,vec3 d,vec2 drift){
+        d.y=max(d.y,.012);
+        d.xz-=drift*d.y/1900.;
+        vec2 uv=domeAt(normalize(d)),stepUV=.38/vec2(textureSize(map,0));
+        return .25*(textureLod(map,uv+stepUV,0.)+textureLod(map,uv-stepUV,0.)
+          +textureLod(map,uv+vec2(stepUV.x,-stepUV.y),0.)+textureLod(map,uv+vec2(-stepUV.x,stepUV.y),0.));
+      }
       void main(){
         vec3 dir=normalize(vP);
         // Two maps of the sky, one second apart, slide over each other.
-        // Frayed below the size of a texel, or their edges would look woven.
-        vec2 f=dir.xz/(dir.y+.12)*46.+cloudDrift*.0011;
-        vec3 q=normalize(dir+(vec3(fb(f),fb(f.yx+31.),fb(f+77.))+.5*vec3(fb(f*2.3+9.),fb(f.yx*2.3),fb(f*2.3+5.))-.75)*.0055*smoothstep(.0,.12,dir.y));
-        vec4 now=cloudAt(sky,q,cloudDrift),then=cloudAt(skyBefore,q,driftBefore);
-        vec4 c=mix(then,now,skyFade);
+        // Reproject both maps with the same ray. Distorting the horizon
+        // amplifies a sub-texel offset into horizontal ripples in the clouds.
+        vec4 c=cloudFilter(sky,dir,cloudDrift);
+        if(skyFade<1.)c=mix(cloudFilter(skyBefore,dir,driftBefore),c,skyFade);
         float facing=max(0.,dot(dir,sun));
         vec3 air=openSky(dir)+skyGlow*sunDisc*(1.5*pow(facing,1250.)+5.*smoothstep(.999973,.999993,facing));
         gl_FragColor=vec4(sqrt(air*air*c.a+c.rgb*c.rgb)*exposure,1.);

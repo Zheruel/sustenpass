@@ -2,7 +2,7 @@ import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,LE
    blue,white,ink,black,silver,sides,tau,plus,normalize,cross} from '../model.js'
 import {add,mult} from '../graphics.js'
 import {mix,smooth,clamp} from '../route.js'
-import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded,edgePath,ribbon,bezier,hermite,linePatch} from './curves.js'
+import {cubic,mirror,arc,times,deep,trim,seam,rounded,ribbon,bezier,hermite,linePatch} from './curves.js'
 import {cowl,belt,flank,rearJoint} from './sections.js'
 import {hoodBack} from './bonnet.js'
 
@@ -180,8 +180,7 @@ function upperSides(body,glass,s){
  // The return visible through the opposite window.
  body.patch(LEATHER,ink,64,9,(u,v)=>add(m(roofStrip(mix(cowl,rearJoint,u),v)),[-s*16,-18,0]))
 }
-function wipers(body){
- // Plenum and louvres. Both arms are modelled separately from the blades.
+function plenum(body){
  body.patch(RUBBER,black,58,7,(u,v)=>{
    const a=u*2-1,p=plus(hoodBack(a),canopy(a,cowl),v)
    p[1]-=Math.sin(v*Math.PI)*9
@@ -197,19 +196,9 @@ function wipers(body){
    }
    body.patch(BLACK,deep,1,3,(u,v)=>p(u,.31+v*.32))
  }
- for(const [x0,x1,y0,x2]of [[-.887,-.027,-667,-.266],[-.094,.758,-675,.357]]){
-   const pt=u=>add(canopy(mix(x0,x1,u),y0-6*Math.sin(Math.PI*u)),[0,4.6,-4.6])
-   const a=pt(.54),b=plus(hoodBack(x2),canopy(x2,cowl),.43)
-   body.tube(RUBBER,deep,times(26,pt),4.6,6)
-   body.tube(ALLOY,black,times(25,u=>add(pt(u),[0,4.2,-4.7])),3.9,6)
-   const arm=[add(b,[0,-6,0]),add(b,[0,14,0]),add(plus(b,a,.22),[0,15,0]),add(a,[0,9,-4])]
-   body.tube(BLACK,ink,edgePath(arm,17),u=>mix(8,4.6,u),6)
-   body.solid(BLACK,ink,add(a,[0,5,-4]),[57,14,18],[0,0,.03],3,1)
-   body.shell(ALLOY,steel,b,add(b,[0,15,0]),10,8,12)
- }
 }
 export function greenhouse(body,glass){
  roof(body,glass)
- wipers(body)
+ plenum(body)
  for(const s of sides)upperSides(body,glass,s)
 }

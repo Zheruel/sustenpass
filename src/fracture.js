@@ -92,6 +92,7 @@ export function profile(road,p,side,snow,back=false){
  const edge=clearance(s,side,snow)
  const ht=back?backHeight(road,s,side):Math.max(.12,p[key])*v
  const id=s+275*side,list=outline[snow]
+ const crestBreak=(ridge(id*.33+4)-.5)*.81+(ridge(id*1.14)-.5)*.36
  // Long waves: a buttress here, a gully there, a fallen corner.
  const swell=ridge(id*.047+3)*.8+ridge(id*.09)*.2,peak=ridge(id*.071+9)
  const soft=[],uv=[];let far=0,hx=0,hy=0
@@ -113,15 +114,21 @@ export function profile(road,p,side,snow,back=false){
    }else{
      // How far along the surface, not how high: nothing stretches over the shoulder.
      const lx=x+swell*.7*(.25+.75*top);far+=j?Math.hypot(lx-hx,y-hy):y;hx=lx;hy=y
-     const m=where(s,far,side),rock=-.62*block(m[0],m[1]);uv.push([m[0]/24,-m[1]/12,far])
+     const m=where(s,far,side),rock=-.88*block(m[0],m[1]);uv.push([m[0]/24,-m[1]/12,far])
      // From the foot, which physics knows, the wall leans back in a straight
      // line. A curve there bends every crack that runs down to the road.
-     const lean=Math.max(0,.15*y),face=u<.004?0:1
-     y+=v*(top*((peak-.35)*1.15*Math.min(1,ht*.3)+(ridge(id*.51)-.5)*.5)+grain*.03*top)
+     // Continuous, oblique planes, tied into the existing row of rock.
+     // Keep the toe on the collision line and let the upper face break back.
+     const joint=ridge(id*.67-y*.53)+.53*ridge(id*.41+y*.79+3)
+     const ledge=smooth(.15,.83,y)*(.46-joint*.56)
+     const lean=Math.max(0,.24*y),face=u<.004?0:1
+     y+=v*(top*((peak-.35)*1.15*Math.min(1,ht*.3)+(ridge(id*.51)-.5)*.5)+grain*.05*top+crestBreak*smooth(.4,1,top)*Math.min(1,ht*.31))
      // The land stands close behind (tools/room.mjs): bend towards that limit.
      const form=.22+swell*.7*(.25+.75*top)+top*top*.2*Math.min(1.6,ht*.3),room=back?.2+.8*top:.4+1.25*top
      const bend=set=>v*Math.sign(set)*room*(1-Math.exp(-Math.abs(set)/room))
-     calm=bend(face*form);dx+=bend(face*(form+rock));calm-=bend(face*(form+rock))
+     const mass=bend(face*(form+ledge))
+     dx+=bend(face*(form+rock+ledge))
+     calm=mass-(dx-x)
      if(u>=1)dx+=.18+.2*grain
      else if(u>.02)dx=Math.min(dx,Math.max(.004,gapBehind(road,s,side,y)-.1-(back?.6:0)))
      if(u<1)dx=Math.max(.004,Math.min(dx,lean+.004))
@@ -181,14 +188,14 @@ export function escarpment(bs,side,p,q,road,snow,back=false){
  const level=run(road,p.s+.5,side,snow?5:4,snow?4:3)
  const h=back?Math.min(backHeight(road,p.s,side),backHeight(road,q.s,side)):(side<0?p.lh:p.rh)*level
  if(h<.24)return
- const toe=p.width+clearance(p.s,side,snow)+(back?.54:0)
  if(!snow){
    // Grass holds on where a ledge is deep enough.
    const at=road.at(p.s+.5),pts=profile(road,at,side,false,back)
    for(let j=5;j<k-3;j++){
      const seed=id+j*31,a=pts[j-1],b=pts[j],deep=Math.hypot(b[0]-a[0],b[2]-a[2]),rise=b[1]-a[1]
      if(deep<.12||rise>deep*1.6||p.y>1830||hash(seed)<.4)continue
-     tufts(bs[0],at,side,Math.hypot(b[0]-at.x,b[2]-at.z),b[1]-at.y,seed)
+     const offset=Math.hypot(b[0]-at.x,b[2]-at.z)
+     tufts(bs[0],at,side,offset,b[1]-at.y-at.bank*side*offset,seed)
    }
  }
  // Meltwater freezes under the ledges at night, high up and out of the sun.
@@ -210,7 +217,7 @@ export function escarpment(bs,side,p,q,road,snow,back=false){
   }
  }
  if(back)return
- const countLoose=snow?9:4
+ const countLoose=snow?9:2+Math.floor(8*ridge(p.s*.195+side*7))
  for(let j=0;j<countLoose;j++){
    const seed=id+11*j
    if(hash(seed+14)<.32)continue
@@ -229,7 +236,8 @@ export function escarpment(bs,side,p,q,road,snow,back=false){
      shard(bs[4],a,side,x-.18*hash(seed+188),-.019,size*(1.04+f),size*(.19+.54*f*f),size*1.57,seed,.038,.87)
      continue
    }
-   shard(bs[snow?4:8],a,side,x,-.036+size*.16,size*1.2,size*.81,size*1.45,seed,.132,.789+hash(seed+19)*.255)
+   const chip=size*(j<3?1:.45)
+   shard(bs[8],a,side,x,-.026+chip*.19,chip*1.26,chip*.78,chip*1.57,seed,.132,.66+hash(seed+19)*.346)
  }
 }
 

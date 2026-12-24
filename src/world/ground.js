@@ -1,4 +1,7 @@
 import {groups} from '../verge.js'
+import {railOnBridge} from '../margin.js'
+import {DairyBridge} from './dairyBridge.js'
+import {hardstanding} from './hardstanding.js'
 
 // The land as physics needs it. Built from the triangles on screen, so there
 // is only one truth. Tiles are sorted the first time something comes near.
@@ -8,6 +11,9 @@ export const SURFACE=['road','gravel','grass','snow','rock','water']
 export class Ground{
  constructor(road){
   this.road=road;this.tiles=[];this.map=new Map();this.p={};this.q={};this.last=null;this.marks=new Map()
+  this.spur=new DairyBridge()
+  this.aprons=hardstanding(road)
+  this.spur.rails((x,z,y,r)=>{this.mark(x,z,r,'bridge',1.112).y=y})
   // Which part of the road is near, by four-metre squares.
   const at=this.near=new Map(),best=new Map()
   for(let s=0;s<road.end;s+=2){
@@ -72,11 +78,13 @@ export class Ground{
  deck(p){
   const e=Math.abs(p.lateral)-p.width
   if(e>FOOT)return -1e4
+  if(e>.274&&(railOnBridge(this.road,p.s)||railOnBridge(this.road,p.s+1)))
+   return p.y+p.bank*p.lateral+Math.min(.075,.053+1.222*(e-.274))
   return p.y+p.bank*p.lateral-(e<0?0:e<LIP?.048*e/LIP:.048+.167*(e-LIP)/(FOOT-LIP))
  }
  /** What a wheel stands on: road or land, whichever is on top. */
- height(x,z){
-  const y=this.land(x,z),p=this.beside(x,z)
+ height(x,z,at=Infinity){
+  const y=Math.max(this.land(x,z),this.spur.height(x,z,at)),p=this.beside(x,z)
   if(!p||p.tunnel)return y
   const d=this.deck(p)
   return d>y||Math.abs(p.lateral)<p.width&&y-d<.6?d:y
@@ -105,11 +113,24 @@ export class Ground{
   for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)for(const m of this.marks.get((u+i)*65536+v+j)||[])if((m.x-x)**2+(m.z-z)**2<(r+m.r)**2)out.push(m)
   return out
  }
- surface(x,z){
+ waterDepth(x,z,at=Infinity){
+  if(this.spur.height(x,z,at)>-1e3)return 0
+  const p=this.beside(x,z)
+  if(p&&(p.tunnel||Math.abs(p.lateral)<p.width+FOOT))return 0
+  return this.streams?.depth(x,z)||0
+ }
+ paving(x,z,at=Infinity){
+  if(this.spur.height(x,z,at)>-1e3)return 'road'
+  return this.aprons.surface(x,z)
+ }
+ surface(x,z,at=Infinity){
   const p=this.beside(x,z)
   if(p&&!p.tunnel&&Math.abs(p.lateral)<p.width)return 'road'
-  if(p&&!p.tunnel&&Math.abs(p.lateral)<p.width+.8)return 'gravel'
-  const n=this.normal(x,z,this.q),y=this.land(x,z)
+  const paving=this.paving(x,z,at)
+  if(paving)return paving
+  if(p&&!p.tunnel&&Math.abs(p.lateral)<p.width+FOOT)return 'gravel'
+  if(!p?.tunnel&&this.streams?.depth(x,z)>.026)return 'water'
+  const n=this.normal(x,z,this.q)
   if(n.y<.72)return 'rock'
   return 'grass'
  }

@@ -1,15 +1,13 @@
-import * as T from 'three'
-import {Kit,tau,sides,plus,canvasTexture,sticker,decal} from '../model.js'
+import {Kit,tau,sides,plus} from '../model.js'
 import {add,mult} from '../graphics.js'
 import {mix,smooth,clamp} from '../route.js'
-import {crestMap} from '../coach/identity.js'
 import {times,cubic,fillets,mould,bezier,edgePath,linePatch,mirror,rounded} from '../coach/curves.js'
 import {SUEDE,HIDE,VINYL,SATIN,PIANO,THREAD,PILE,KNURLED,BUTTON,PRINT,MX,PERF,TWILL,FABRIC,BRIGHT,
   anthracite,black,deep,hide,matte,fabric,gunmetal,steel,light,accent,thread,silver,warm,stitchGrey,
   group,attach,rectangle,loop,rim,border,revolve,emboss,stitch,shaft,rearward,transform,project} from './kit.js'
 import {print} from './legends.js'
 
-export const hub=[-343,785,-295],columnAngle=-.173
+export const hub=[-343,793,-295],columnAngle=-.173
 const trim=[.234,.241,.248],satin=[.435,.441,.453]
 const mul=(a,x)=>mult(a,x)
 const circle=(x,y)=>(a,b,z)=>[x+a,y+b,z]
@@ -107,6 +105,8 @@ function hubCap(kit){
   revolve(kit,HIDE,[.157,.159,.178],[[.02,52.3],[15,52.21],[24,51.83],[32,51.12],[38,50.43],[40,49.75],[40.6,48.34],[40,46.7],[35,43]],at,84)
   const plate=fillets([[-15.72,22,2],[0,23,1],[15.71,22,2],[14,2,7],[11,-8,6],[0,-17,1],[-11,-8,6],[-14,2,4]],4)
   mould(kit,SATIN,[.53,.39,.2],plate,(x,y,z)=>[x,y,52.4+z],-2,[],.49)
+  // Domed enamel sits proud of the gilded surround.
+  print(kit,'crest',(x,y)=>[x,y+2.9,53.87-.00245*x*x-.00133*y*y],32.4,39.3,warm,12)
   print(kit,'airbag',rearward([0,-27,52.15]),22,4.52,black)
   print(kit,'airbag',rearward([0,-26.57,52.04]),22,4.52,[.263,.268,.275])
   for(const s of sides){
@@ -164,11 +164,6 @@ export function stalks(kit){
 export function steering(root,material){
  const pivot=group(root,'column',hub,[columnAngle,0,0])
  const wheel=group(pivot,'steering')
- if(typeof document!=='undefined'){
-   const foil=sticker(crestMap())
-   foil.color.setRGB(.659,.65,.622)
-   decal(wheel,foil,.0324,.0393,[0,.0029,.05347],[0,0,0])
- }
  attach(()=>{
    const kit=new Kit()
    ring(kit)

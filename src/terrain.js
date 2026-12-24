@@ -1,15 +1,17 @@
 import * as T from 'three'
 import {shader,vec,rand} from './graphics.js'
 
+import {fitApproaches} from './world/approaches.js'
+import {Streams,underpass} from './world/streambed.js'
 import {Ground} from './world/ground.js'
-import {terrainShader} from './world/land.js'
+import {terrainShader,reflectedLand} from './world/land.js'
 import {tones} from './world/tone.js'
 import {meadow} from './world/meadow.js'
 import {Ortho} from './world/ortho.js'
 
-/** Nine ground textures and a noise in one, because a shader may only hold sixteen. */
+/** Keep the surface scans and local relief in one texture unit. */
 function soils(stage){
- const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony'],layers=names.length,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
+ const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony','strata','talus'],layers=names.length,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
  const c=canvas.getContext('2d',{willReadFrequently:true})
  const pixels=k=>{c.drawImage(stage.u[k].value.image,0,0,n,n);return c.getImageData(0,0,n,n).data}
  names.forEach((k,i)=>{if(k)data.set(pixels(k),i*n*n*4)})
@@ -21,10 +23,12 @@ function soils(stage){
   const u=x*cells/n,w=y*cells/n,i=u|0,j=w|0;let f=u-i,g=w-j;f=f*f*(3-2*f);g=g*g*(3-2*g)
   const a=v[j*cells+i],b=v[j*cells+(i+1)%cells],c=v[(j+1)%cells*cells+i],d=v[(j+1)%cells*cells+(i+1)%cells];data[o]=255*((a+(b-a)*f)*(1-g)+(c+(d-c)*f)*g);data[o+3]=255
  }
+ stage.world.aprons.pack(data,6*n*n*4)
  const t=new T.DataArrayTexture(data,n,n,layers);t.wrapS=t.wrapT=T.RepeatWrapping;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true
  stage.renderer.initTexture(t);stage.u.soil={value:t}
 }
 export function mountains(stage,data){
+ const world=stage.world=new Ground(stage.road),near=[]
  soils(stage)
  stage.ortho=new Ortho(stage)
  for(const k in data)if(k.startsWith('survey')){stage.ortho.add(data[k]);delete data[k]}
@@ -32,13 +36,14 @@ export function mountains(stage,data){
  setTimeout(()=>stage.ortho.load(['survey2','survey3','survey4','survey5']),1500)
  meadow.prepare(stage)
  const material=shader(tones(stage),terrainShader,undefined,{side:T.FrontSide})
+ const reflection=shader(tones(stage),reflectedLand,undefined,{side:T.FrontSide})
  const group=new T.Group()
  const levels=new DataView(data.levels)
- const mids=new DataView(data.mids),pairs=[]
+ const mids=new DataView(data.mids),pairs=[],nearby=[]
  let secondaryOffset=0,midOffset=0
- stage.camera.layers.enable(3)
  stage.scene.add(group)
- const world=stage.world=new Ground(stage.road),near=[]
+ const streams=world.streams=new Streams(data.streams)
+ delete data.streams
  for(const key of ['land0','land1']){
   const buf=data[key],view=new DataView(buf),bytes=new Uint8Array(buf)
   let offset=0
@@ -54,7 +59,8 @@ export function mountains(stage,data){
       a[j]=x+src[k]*step;a[j+1]=y+src[k+1]*step;a[j+2]=z+src[k+2]*step
       const u=bytes[b+6]-127,v=bytes[b+7]-127
       n[j]=u;n[j+1]=Math.round(Math.sqrt(Math.max(0,127*127-u*u-v*v)));n[j+2]=v
-      c[j]=bytes[b+8];c[j+1]=bytes[b+9]
+      if(size<=768)c[j]=Math.round(255*streams.cover(a[j],a[j+2]))
+      c[j+1]=bytes[b+9]
       const summit=a[j]>3910&&a[j]<4145&&a[j+2]>91&&a[j+2]<250
       const hotel=a[j]>2480&&a[j]<2610&&a[j+2]>-70&&a[j+2]<41
       if(summit||hotel){
@@ -71,6 +77,7 @@ export function mountains(stage,data){
         }
       }
     }
+    underpass(stage.road,x,z,size,a,c)
     offset+=10*count
     const g=new T.BufferGeometry()
     g.setAttribute('position',new T.BufferAttribute(a,3))
@@ -78,6 +85,7 @@ export function mountains(stage,data){
     g.setAttribute('normal',new T.BufferAttribute(n,3,true))
     g.setAttribute('color',new T.BufferAttribute(c,3,true))
     g.setIndex(new T.BufferAttribute(new Uint16Array(buf,offset,triangles*3),1))
+    fitApproaches(stage.road,x,z,size,a,bays,n,g.index.array)
     offset+=triangles*6
     g.computeBoundingSphere()
     const m=new T.Mesh(g,material)
@@ -90,8 +98,8 @@ export function mountains(stage,data){
     coarse.setIndex(new T.BufferAttribute(new Uint16Array(data.levels,secondaryOffset+8,faces*3),1))
     secondaryOffset+=8+faces*6
     coarse.boundingSphere=g.boundingSphere
-    const proxy=new T.Mesh(coarse,material)
-    proxy.userData.land=true;proxy.layers.set(2);proxy.renderOrder=2
+    const proxy=new T.Mesh(coarse,reflection)
+    proxy.userData.land=true;proxy.layers.set(2);proxy.renderOrder=8
     group.add(proxy)
     if(size===256)m.layers.enable(1)
     if(size<2000){
@@ -99,8 +107,14 @@ export function mountains(stage,data){
       const far=new T.BufferGeometry(),k=mids.getUint32(midOffset,true)*3
       for(const name in g.attributes)far.setAttribute(name,g.attributes[name])
       far.setIndex(new T.BufferAttribute(new Uint16Array(data.mids.slice(midOffset+4,midOffset+4+k*2)),1));midOffset+=4+k*2;far.boundingSphere=g.boundingSphere
-      const f=new T.Mesh(far,material);f.userData.land=true;f.layers.set(3);f.renderOrder=8;f.visible=false;group.add(f)
+      // Layer 3 is visible in the rear-view mirror. Leave this mesh on
+      // layer 0 so it never renders over its own reflection proxy.
+      const f=new T.Mesh(far,material);f.userData.land=true;f.renderOrder=8;f.visible=false;group.add(f)
       pairs.push([m,f,g.boundingSphere.center,g.boundingSphere.radius+(size===256?300:760)])
+      if(size===256){
+        if(!g.boundingBox)g.computeBoundingBox()
+        nearby.push([proxy,coarse,far,g,g.boundingBox])
+      }
     }
     // After trees and grass: what they hide costs nothing.
     m.renderOrder=8
@@ -114,6 +128,13 @@ export function mountains(stage,data){
   world.prepare(c.x,c.z)
   const eye=stage.camera.position
   for(const [m,f,at,r] of pairs)m.visible=!(f.visible=eye.distanceToSquared(at)>r*r)
+  // The lowest level can bridge the cut between a pavement and its
+  // uphill terrace, burying the garages in the rear-view mirror.
+  for(const [proxy,coarse,far,full,{min,max}] of nearby){
+    const dx=Math.max(0,min.x-c.x,c.x-max.x),dz=Math.max(0,min.z-c.z,c.z-max.z)
+    const d2=dx*dx+dz*dz
+    proxy.geometry=d2<39*39?full:d2<126*126?far:coarse
+  }
  })
  meadow.build(stage,near)
  group.matrixAutoUpdate=false

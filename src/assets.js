@@ -46,7 +46,7 @@ export function keep(key){
  return wait.then(()=>true,()=>{kept.delete(key);return false})
 }
 async function picture(key){
- const type=['crown','forest','forestN','twigs','twigsN','herbs','turf','turfN','shrub','shrubN','camper'].includes(key)?'webp':key==='details'?'png':'jpg'
+ const type=['barkN','crown','forest','forestN','twigs','twigsN','leaves','herbs','turf','turfN','shrub','shrubN','camper','bays','facing','frontages'].includes(key)?'webp':key==='details'?'png':'jpg'
  const dir=['valley','relief','evening','slopes','canopy','details'].includes(key)?'data/':'art/'
  const path=dir+key+'.'+type
  if(import.meta.env?.PROD){

@@ -1,8 +1,7 @@
-import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,
-   blue,white,ink,black,silver,sides,tau,plus,normalize,cross} from '../model.js'
-import {add,mult} from '../graphics.js'
-import {mix,smooth,clamp} from '../route.js'
-import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded} from './curves.js'
+import {PAINT,BLACK,METAL,LED,ALLOY,blue,white,ink,black,silver,sides,tau,plus,normalize} from '../model.js'
+import {add} from '../graphics.js'
+import {mix,smooth} from '../route.js'
+import {cubic,mirror,times,steel,deep,trim,rounded} from './curves.js'
 import {frontJoint,frontAxle,flank} from './sections.js'
 import {opticalMark} from './identity.js'
 
@@ -33,8 +32,11 @@ function mapped(q,t){
 }
 const pad=normalize([.263,.77,-.584])
 const hub=[700,676,-1789]
-const graphite=[.185,.177,.196]
+const graphite=[.096,.101,.108]
 const clear=[.165,.228,.296],chrome=[.72,.775,.812]
+// Lens stations, in millimetres. Keep the four scatter centres on the
+// actual faces of the running lights when the lamp is viewed obliquely.
+export const PDLS={x:704,y:683,dx:48.5,dy:43,top:-1705,lower:-1765,core:-1733}
 export function frontWing(body,glass,s){
  const nx=32,nz=40
  // The hole is part of the fender triangulation. Stretch a ring of the
@@ -62,67 +64,87 @@ export function frontWing(body,glass,s){
  ring(BLACK,deep,.995,.991,-1,-11)
  // A broad black bezel in two steps, then the bucket.
  ring(BLACK,ink,.995,.985,-3.6,1.2)
- ring(BLACK,ink,.985,.925,1.2,1.0)
- ring(BLACK,black,.925,.915,1.0,-2.5)
- ring(BLACK,ink,.915,.835,-2.5,-3.5)
- ring(ALLOY,black,.835,.82,-3.5,1)
- // Deep optical bucket, matt baffles, perimeter knurling and reflector.
- const axis=(u,r,h,z=0)=>[s*(705+r*Math.cos(u*tau)),674+h*Math.sin(u*tau),-1588+z]
- const casing=(u,v)=>{
-   const p=at(u,.828,1.3)
-   const d=axis(u,88,89)
-   const q=plus(p,d,v)
-   q[2]+=Math.sin(v*Math.PI)*6
-   return q
+ ring(BLACK,ink,.985,.963,1.2,1.0)
+ ring(METAL,trim,.963,.955,1.0,-.8)
+ ring(BLACK,black,.955,.934,-.8,-2.5)
+ ring(BLACK,ink,.934,.913,-2.5,-5.7)
+ ring(METAL,silver,.913,.903,-5.7,-4.1)
+ ring(ALLOY,steel,.903,.891,-4.1,-4.1)
+ ring(BLACK,graphite,.891,.881,-4.1,-7)
+ const {x:X,y:Y,dx,dy,top,lower,core}=PDLS
+ // The four lamps sit on a common, steeply raked black insert. The
+ // shoulders of the reflector wrap back into it on both sides.
+ const seat=(u,r,d=0)=>{
+   const [x,y]=rounded(u,2.52)
+   return [s*(X+78*x*r),Y+71*y*r,-1674+25*y*r-36*Math.max(-y*r,0)**1.37+10*x*r-d]
  }
- body.patch(BLACK,[.047,.063,.078],72,15,casing)
- // Diamond-moulded lower reflector and the small chrome internal name.
- body.patch(43,[.304,.329,.368],34,7,(u,v)=>add(casing(.75+(u-.5)*.216,.024+v*.345),[0,1.68,-.58]),(u,v)=>[u*54,v*45])
- for(const i of [-1,1]){
-    const q=.75+i*.108
-    body.tube(ALLOY,steel,times(19,v=>add(casing(q,.017+.422*v),[0,1.69,-.74])),1.08,5)
+ const casing=(u,v,d=0)=>{
+   const p=plus(at(u,.883,-7),seat(u,1.051),v)
+   return add(p,[-s*Math.cos(tau*u),-Math.sin(tau*u),-.49],d+1.7*Math.sin(Math.PI*v))
  }
- opticalMark(body,s)
- body.patch(METAL,trim,64,5,(u,v)=>axis(u,91*v,93*v,8*v-5))
- for(const [r1,r2,z0,z1,col,k]of [[84,82,-1,-58,ink,BLACK],[76,82,-67,-58,trim,METAL],[74,77,-66,-69,black,ALLOY],[65,74,-49,-68,deep,BLACK],[0,65,-48,-48,ink,BLACK]]){
-   body.patch(k,col,56,1,(u,v)=>axis(u,mix(r1,r2,v),mix(r1,r2,v),mix(z0,z1,v)))
+ body.patch(BLACK,graphite,88,17,(u,v)=>casing(u,v))
+ // Bright side facets and the diamond-moulded lower reflector. The
+ // polished return rounds the two corners and runs along the rear edge.
+ for(const i of sides){
+   // The polished foot fades into the black shell under the top lip.
+   const facet=(u,v)=>steel.map(q=>q*(.15+.62*(1-smooth(.10,.82,u))*(1-.64*v)))
+   body.patch(METAL,facet,19,16,(u,v)=>casing(.75+i*(.099+.18*u),.031+.954*v,.86))
  }
- const c=[s*705,674,-1705]
+ const lip=(u,v,d=0)=>{
+   const t=2*u-1,a=.75+t*(.103-.022*v)
+   return casing(a,.025+v*(.756-.24*t*t-.137*t**6),d)
+ }
+ body.patch(43,[.246,.258,.278],36,12,(u,v)=>lip(u,v,1.3),(u,v)=>[u*66,v*60])
+ for(const edge of [0,1]){
+   body.patch(METAL,steel,3,14,(u,v)=>lip(edge+(edge-.5)*.077*u,v,1.7+1.6*Math.sin(u*Math.PI)))
+   body.tube(BLACK,ink,times(18,v=>lip(edge,v,1.48)),.95,6)
+   // Thin chrome band continues up the wall to the lower running light.
+   const strip=(u,v)=>casing(.75+(edge-.5)*(.188-.017*v+.013*u),.09+.864*v,2.4+.9*Math.sin(u*Math.PI))
+   body.patch(METAL,chrome,4,16,strip)
+   body.tube(BLACK,ink,times(17,v=>strip(0,v)),1.54,6)
+ }
+ body.patch(METAL,silver,36,6,(u,v)=>lip(u,1+.18*v,2.2+2.7*Math.sin(v*Math.PI)))
+ body.patch(BLACK,ink,36,3,(u,v)=>plus(lip(u,1.18,2.2),seat(.75+(u-.5)*.155,.96,2),v))
+ body.tube(BLACK,ink,times(34,u=>lip(u,1,1.9)),1.28,6)
+ opticalMark(body,(x,y,d)=>casing(.541-.00157*y-s*x*.00098,.397-s*x*.016,1.08+d))
+ body.patch(BLACK,ink,64,9,(u,v)=>seat(u,v*1.053))
+ for(const [r1,r2,d1,d2,k,col] of [[1.05,1.034,0,9,BLACK,black],[1.034,1.006,9,11,METAL,steel],
+   [1.006,.977,11,8,METAL,graphite],[.977,.95,8,2,BLACK,ink],[.815,.808,1,3,METAL,trim],[.808,.794,3,0,BLACK,black]]){
+   body.patch(k,col,72,1,(u,v)=>seat(u,mix(r1,r2,v),mix(d1,d2,v)))
+ }
+ const c=[s*X,Y,core+24]
  // Aspheric projector and its flat-topped machined bezel.
  const project=(u,r,h=0)=>{
-   const [x,y]=rounded(u,2.9)
-   return add(c,[x*37*r,y*29*r,h])
+   const [x,y]=rounded(u,3.8)
+   return add(c,[x*(38.8-7.5*y*y)*r,y*27.3*r,h])
  }
- for(const [a,b,z0,z1,col,kind]of [[1.38,1.38,49,7,deep,BLACK],[1.38,1.14,7,-4,steel,ALLOY],
-   [1.14,1.029,-4,-7,silver,METAL],[1.029,1,-7,-4,ink,BLACK]]){
-   body.patch(kind,col,44,1,(u,v)=>project(u,mix(a,b,v),mix(z0,z1,v)))
+ for(const [a,b,z0,z1,col,kind]of [[1.25,1.23,63,4,deep,BLACK],[1.23,1.14,4,-2,graphite,BLACK],
+   [1.14,1.098,-2,-6,deep,BLACK],[1.098,1.042,-6,-8,silver,METAL],[1.042,1,-8,-4,ink,BLACK]]){
+   body.patch(kind,col,56,1,(u,v)=>project(u,mix(a,b,v),mix(z0,z1,v)))
  }
- body.patch(METAL,[.361,.421,.466],44,10,(u,v)=>project(u,v,-4-19*(1-v*v)))
- body.patch(42,[.86,.91,.98],48,11,(u,v)=>project(u,v*.968,-6-20*(1-v*v*.75)))
- body.tube(METAL,chrome,times(49,u=>project(u,1.015,-8.2)),.97,6,true)
- for(const i of [-1,1]){
-    const a=add(c,[0,44*i,41])
-    body.patch(ALLOY,[.161,.163,.184],28,6,(u,v)=>{
-       const t=2*u-1
-       return add(a,[56*t,i*(3+30*v-7*t*t),8-27*v-3*t*t])
-    })
-    body.tube(ALLOY,graphite,times(17,u=>add(a,[86*(u-.5),i*2.7,-8*Math.sin(u*Math.PI)])),2.1,5)
- }
- // Four daytime lights on polished wings that reach out from the projector.
+ body.patch(42,[.86,.91,.98],56,12,(u,v)=>project(u,v,-24+19*v*v))
+ body.tube(METAL,chrome,times(56,u=>project(u,1.015,-8.2)),.97,6,true)
+ // Perforated visor and bright lower shield between the LED pods.
+ const visor=(u,v)=>add(c,[(u-.5)*65,34+v*12-1.6*(2*u-1)**4,-.8+v*29])
+ body.patch(43,graphite,18,4,visor,(u,v)=>[23*u,12*v])
+ body.tube(ALLOY,steel,times(20,u=>visor(u,1)),2.2,7)
+ body.patch(BLACK,black,18,3,(u,v)=>add(c,[(u-.5)*65,-37-24*v,-5-34*v]))
+ body.patch(METAL,[.571,.568,.516],8,3,(u,v)=>add(c,[(u-.5)*(21-14*v),-38-16*v,-8-27*v+3*(2*u-1)**2]))
+ // Four circular DRL modules in the dark surround. Each light has
+ // a bright lens, a stepped reflector and an annular isolation gap.
  for(const left of sides)for(const up of sides){
-   const wing=(u,v,d=0)=>{
-      const x=mix(37,85,u),mid=mix(21,49,Math.pow(u,1.15)),half=mix(6.5,17.5,Math.pow(u,.8))*(1-.25*smooth(.86,1,u))
-      return [s*705+left*(x-6*u*(2*v-1)*(2*v-1)),674+up*(mid+half*(2*v-1)),-1702+20*u*u+d-4*Math.sin(Math.PI*v)]
-   }
-   body.patch(ALLOY,[.40,.415,.44],16,8,(u,v)=>wing(u,v))
-   for(const v of [0,1])body.patch(ALLOY,trim,16,1,(u,w)=>wing(u,v,w*26))
-   body.patch(ALLOY,trim,1,8,(u,v)=>wing(1,v,u*26))
-   const cell=(u,v,d)=>{
-      const f=1-Math.pow(Math.abs(2*u-1),5)*.18
-      return wing(mix(.34,.95,u),.5+(v-.5)*.60*f,d)
-   }
-   body.patch(BLACK,deep,14,6,(u,v)=>cell(mix(-.06,1.05,u),mix(-.13,1.13,v),-1.2))
-   body.patch(LED,[.80,.83,.88],14,6,(u,v)=>cell(u,v,-2.4-2.6*Math.sin(Math.PI*v)))
+   const x=s*X+left*dx,y=Y+up*dy
+   // The lower pair sits forward, following the rake of the cover.
+   const z=up<0?lower:top
+   const lamp=(u,r,h)=>[x+r*Math.cos(u*tau),y+r*Math.sin(u*tau),z+2+h]
+   const rings=[
+     [19.9,-1632-z,19.1,3,BLACK,deep],[19.1,3,17.1,-.4,BLACK,graphite],
+     [17.1,-.4,15.9,-1.3,METAL,silver],[15.9,-1.3,15.1,1.3,BLACK,ink],
+     [15.1,1.3,13.7,-.5,METAL,chrome],[13.7,-.5,13.2,0,LED,white]
+   ]
+   for(const [a,b,d,e,k,col] of rings)
+     body.patch(k,col,40,1,(u,v)=>lamp(u,mix(a,d,v),mix(b,e,v)))
+   body.patch(LED,[.976,.978,.966],40,5,(u,v)=>lamp(u,v*13.23,-2*(1-v*v)))
  }
  glass.patch(41,clear,88,24,(u,v)=>{
    const k=Math.max(.0001,v)

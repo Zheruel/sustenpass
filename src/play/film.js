@@ -1,3 +1,4 @@
+import {boundary,bridgePipes,guideAt,linkedGuide} from '../margin.js'
 import {clamp,mix,smooth,angle} from '../route.js'
 import {Land} from './land.js'
 import {Rig,Spring,Hands} from './camera.js'
@@ -118,12 +119,12 @@ export class Director{
     for(let i=n-1;i>0;i--){
       const f=i/n,x=mix(q.x,c.x,f),y=mix(q.y,c.y+.8,f),z=mix(q.z,c.z,f)
       this.road.locate(x,z,s,p);s=p.s
-      const a=Math.abs(p.lateral)-p.width,kind=p.lateral<0?p.left:p.right,tall=p.lateral<0?p.lh:p.rh
+      const side=Math.sign(p.lateral),a=Math.abs(p.lateral)-p.width,kind=boundary(this.road,p.s,side),tall=side<0?p.lh:p.rh
       if(a<.22||a>4||p.tunnel)continue
       // The drawn faces are rougher than the table, so keep well clear.
       if(kind>=3&&kind<=5&&y<p.y+tall*Math.min(1.08,.5+a)+.4)return false
       if(kind===2&&a<.95&&y<p.y+1.12)return false
-      if(kind===8&&a<.95&&y<p.y+.8&&d>9&&i%3===0)return false
+      if(kind===8&&a<.95&&y<p.y+.8&&d>9&&guideAt(this.road,Math.round(p.s),side))return false
     }
     return true
   }
@@ -139,8 +140,11 @@ export class Director{
         this.road.locate(x+(q.x-x)*k,z+(q.z-z)*k,s,p);s=p.s
         const over=Math.abs(p.lateral)-p.width-.47,up=y+(q.y-y)*k-p.y-p.bank*p.lateral
         if(i&&was<0&&over>=0&&!p.tunnel){
-          const m=was/(was-over),at=wh+(up-wh)*m,kind=p.lateral<0?p.left:p.right
-          if(kind===1&&at>.28&&at<.85||kind===6&&at>.4&&at<.82||kind===2&&at<.78||kind===8&&at<.3||kind>=3&&kind<=5&&at<(p.lateral<0?p.lh:p.rh)){hidden++}
+          const m=was/(was-over),at=wh+(up-wh)*m,side=Math.sign(p.lateral),kind=boundary(this.road,p.s,side)
+          const across=kind===8&&(at<.68&&guideAt(this.road,Math.round(p.s),side)||linkedGuide(p.s,side)&&Math.abs(at-.76)<.06)
+          const parapet=kind===2&&(p.bridge?at<.13||bridgePipes.some(h=>Math.abs(at-h)<.042):at<.78)
+          const guard=kind===1&&at>.28&&at<.85||kind===6&&at>.4&&at<.82
+          if(guard||parapet||across||kind>=3&&kind<=5&&at<(side<0?p.lh:p.rh))hidden++
           break
         }
         was=over;wh=up

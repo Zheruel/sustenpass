@@ -24,6 +24,14 @@ export function boundary(road,s,side){
  if(kind!==7&&openings?.[i]>.24)return 0
  return kind
 }
+export const crossings=[384,491]
+// Top of a kerbstone at a whole-metre road section. Keep the dropped kerbs
+// at driveways and the two zebra crossings common to rendering and tyres.
+export function kerbLevel(road,s,side){
+ const distance=Math.min(Math.abs(s-crossings[0]),Math.abs(s-crossings[1]))
+ const mouth=road.openings?.[side>0?1:0]?.[s]||0
+ return .105-.084*Math.max(mouth,smooth(3.2,1.92,distance))
+}
 export function run(road,s,side,kind,span){
  const i=Math.floor(s)
  // A cut against retaining masonry continues to its wing wall.
@@ -40,6 +48,18 @@ export function run(road,s,side,kind,span){
  }
  return smooth(0,span,Math.min(back,front))
 }
+export const bridgePipes=[.302,.516,.73,.943]
+// The Bernese ramp has linked rounded stones below Feldmoos and
+// closer, free-standing split granite markers on the high pass.
+export const linkedGuide=(s,side)=>s>=5780&&s<6053||s>=6232&&s<6387||side<0&&s>=6924&&s<7082
+export const railOnBridge=(road,s)=>!!road.data[Math.floor(s)*14+9]
+export function guideAt(road,s,side){
+ if(s<0||s>=road.end||boundary(road,s,side)!==8)return false
+ const spacing=road.data[s*14+1]<1630?4:3
+ const before=boundary(road,s-1,side)!==8,after=boundary(road,s+1,side)!==8
+ return before||after||s%spacing===0&&boundary(road,s-2,side)===8&&boundary(road,s+2,side)===8
+}
+
 export function roadGap(road,s,side,radius,kind){
  if(kind===4||kind===5){
    const snow=kind===5
@@ -48,12 +68,12 @@ export function roadGap(road,s,side,radius,kind){
    return clearance(s,side,snow)+(1-taper)*.37
  }
  if(kind===8){
+   if(linkedGuide(s,side))return .39
    let gap=1.233
    for(let i=Math.floor(s)-1;i<=Math.ceil(s)+1;i++){
-     if(i<0||i>=road.end||boundary(road,i,side)!==8)continue
-     if(i%5!==0&&boundary(road,i+1,side)===8)continue
-     const d=Math.max(0,Math.abs(s-i)-.185)
-     if(d<radius)gap=Math.min(gap,.331+radius-Math.sqrt(radius*radius-d*d))
+     if(!guideAt(road,i,side))continue
+     const d=Math.abs(s-i),r=radius+.165
+     if(d<r)gap=Math.min(gap,.513+radius-Math.sqrt(r*r-d*d))
    }
    return gap
  }

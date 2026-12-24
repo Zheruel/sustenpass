@@ -2,7 +2,11 @@ import puppeteer from 'puppeteer-core'
 import {mkdtemp,rm,mkdir} from 'node:fs/promises'
 import {rmSync} from 'node:fs'
 import path from 'node:path'
+let exitTimer
 export async function test(run,{url=process.env.CAR_URL||'http://127.0.0.1:5185/',warm=900,flags=[],frameSelector=null,setup=null,viewport={width:1920,height:1080,deviceScaleFactor:1}}={}){
+ // A suite can open several browsers in sequence. Never let the cleanup
+ // timeout from the previous case terminate the next one during startup.
+ clearTimeout(exitTimer)
  const profile=await mkdtemp(path.resolve('.tmp/chrome-'))
  const browser=await puppeteer.launch({
   executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -36,7 +40,7 @@ export async function test(run,{url=process.env.CAR_URL||'http://127.0.0.1:5185/
   // Closing sometimes never returns.
   await Promise.race([browser.close(),new Promise(r=>setTimeout(r,4000))]);browser.process()?.kill('SIGKILL')
   // A forgotten answer must not keep the process alive.
-  setTimeout(()=>process.exit(),2500).unref()
+  exitTimer=setTimeout(()=>process.exit(),2500).unref()
   await rm(profile,{recursive:true,force:true,maxRetries:5})
  }
 }

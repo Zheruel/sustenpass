@@ -1,15 +1,15 @@
-import {Vehicle} from '../dynamics.js'
+import {SURFACE as GROUND} from '../world/ground.js'
+import {Vehicle,RF,RR} from '../dynamics.js'
 import {clamp,mix,angle} from '../route.js'
 
 /** Everything the car, the cameras and the sound need to live a moment
  * again. A fixed ring, written forty times a second, never reallocated. */
-const SMOOTH=['x','y','z','s','lateral','u','v','r','ax','ay','pitch','roll','bob','grade','bank','steer','steerRear','rpm','throttle','brake','gasLoad','skid','wheelSpin','wheelSpeed','slide','rough','snow','impact','scrape','thud','jolt','seam','tc','abs','esc','slipF','slipR','travel','sport','hand','pop','blip','drift','hop','vy','steerInput']
+const SMOOTH=['x','y','z','s','lateral','u','v','r','ax','ay','pitch','roll','bob','grade','bank','steer','steerRear','rpm','throttle','brake','gasLoad','skid','wheelSpin','wheelSpeed','slide','rough','snow','impact','scrape','thud','jolt','seam','tc','abs','esc','slipF','slipR','travel','sport','hand','pop','blip','drift','hop','vy','steerInput','odometer','runtime','coolant','oil','range']
 const STEP=['gear','limiter','shiftSerial','direction','assist','auto','contact','paddle','away']
 const EXTRA=['yaw','m0','m1','m2','m3','cut','hf','ht','hm','ha','hr','hq','un','ls','lt','lm','lh','a0','a1','a2','a3','h0','cx','cy','cz','q0','q1','q2','q3','v0','v1','v2','w0','w1','w2']
 const POSE=['cx','cy','cz','q0','q1','q2','q3','v0','v1','v2','w0','w1','w2']
 const NAMES=[...SMOOTH,...STEP,...EXTRA],K=NAMES.length
 const I=Object.fromEntries(NAMES.map((n,i)=>[n,i]))
-const GROUND=['road','gravel','grass','snow','rock']
 export const HZ=40
 export class Tape{
   constructor(minutes=20){
@@ -65,8 +65,12 @@ export class Tape{
     actor.cutId=d[a+I.cut]
     const q=actor.shift;q.serial=actor.shiftSerial;q.from=d[a+I.hf];q.to=d[a+I.ht];q.manual=!!d[a+I.hm];q.down=q.to<q.from;q.rpmFrom=d[a+I.hr];q.rpmTo=d[a+I.hq];q.age=d[a+I.ha]+(joined?(tb-ta)*f:0)
     for(let k=0;k<4;k++){
-      actor.axleMotion[k]=d[a+I.m0+k]+angle(d[b+I.m0+k]-d[a+I.m0+k])*f
-      actor.axleSpeeds[k]=mix(d[a+I.a0+k],d[b+I.a0+k],f)
+      // Above 152 km/h a front wheel turns more than half a revolution
+      // between samples. Unwrap about its measured travel, not zero.
+      const v0=d[a+I.a0+k],v1=d[b+I.a0+k],start=d[a+I.m0+k]
+      const travel=.5*(v0+v1)*(tb-ta)/(k<2?RF:RR)
+      actor.axleMotion[k]=start+(travel+angle(d[b+I.m0+k]-start-travel))*f
+      actor.axleSpeeds[k]=mix(v0,v1,f)
     }
     for(const k of POSE)actor[k]=d[a+I[k]]+(d[b+I[k]]-d[a+I[k]])*f
     const h=mix(d[a+I.h0],d[b+I.h0],f);actor.susp[0]=actor.susp[3]=h;actor.susp[1]=actor.susp[2]=-h

@@ -1,3 +1,4 @@
+import {runningWater} from './world/streams.js'
 import * as T from 'three'
 import {shader,vec,Batch,face,rand,add,mult} from './graphics.js'
 
@@ -76,7 +77,7 @@ function cascades(stage,entries) {
   for(const [x,y,z,endX,endY,endZ,width,s]of entries){
     const dx=endX-x,dz=endZ-z
     const l=Math.hypot(dx,dz)
-    if(l<.13||y-endY<.45||y-endY<.38*l)continue
+    if(stage.world.streams.cover(x,z)>.42||l<.13||y-endY<.45||y-endY<.38*l)continue
     const tile=Math.floor(x/110)*200+Math.floor(z/110)
     if(!tiles.has(tile))tiles.set(tile,new Batch())
     const b=tiles.get(tile)
@@ -116,6 +117,7 @@ export function waterFeatures(stage,data) {
     const sphere=mesh.geometry.boundingSphere
     stage.chunk(mesh,sphere.center,sphere.radius,3700)
   }
+  runningWater(stage)
   cascades(stage,data.rapids)
   stage.road.water=new Uint8Array(data.soundings)
 }

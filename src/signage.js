@@ -2,7 +2,8 @@ import {note,spent} from './world/wreck.js'
 import {beam} from './joinery.js'
 import * as T from 'three'
 import {Batch,shader,vec,add,mult,rand,pos,box,obox} from './graphics.js'
-import {clamp,smooth,mix} from './route.js'
+import {clamp,smooth,mix,gadmenSigns} from './route.js'
+import {crossings} from './margin.js'
 
 const white='#fbfaf3',blue='#005699',red='#da231b',black='#14191b'
 function atlas(){
@@ -206,12 +207,12 @@ function signs(stage){
    }
  }
  // The village, photographed speed signs and the route number on the main road.
- signal(253,1,1,[['Gadmen',1.461,0],['50',.792,.727]],0,1.62,1.366,-.043)
- signal(257,-1,-1,'end',.752,1.742,.865)
+ signal(gadmenSigns.up[0],1,1,[['Gadmen',1.461,0],['50',.792,.727]],0,1.62,1.366,-.043)
+ signal(gadmenSigns.down[1],-1,-1,'end',.752,1.742,.865)
  signal(319,1,1,'Susten',1.444,2.06,1.19)
  signal(536,-1,-1,'Innertkirchen',1.637,2.14,1.216)
- signal(706,1,1,'end',.818,1.845,.871)
- signal(710,-1,-1,[['Gadmen',1.444,0],['50',.797,.725]],0,1.587,1.33)
+ signal(gadmenSigns.up[1],1,1,'end',.818,1.845,.871)
+ signal(gadmenSigns.down[0],-1,-1,[['Gadmen',1.444,0],['50',.797,.725]],0,1.587,1.33)
  signal(1032,1,1,'open',1.965,1.86,1.615)
  signal(1075,-1,-1,'Obermad',1.269,1.891,1.3)
  signal(10844,1,1,'Steingletscher',1.747,1.82,1.381)
@@ -238,7 +239,7 @@ function signs(stage){
      for(let j=0;j<8;j++)box(solid,p,lat,1.469-j*.042,-dir*.064,.236,.009,.012,[.331,.343,.337])
    }
  }
- for(const s of [384,491]){
+ for(const s of crossings){
   signal(s-1.6,1,1,'crossing',.63,2.088,.898)
   signal(s+1.6,-1,-1,'crossing',.63,2.077,.898)
  }
@@ -295,7 +296,23 @@ function boundaries(stage,rows){
         const d=add(p,prev,-1),len=Math.hypot(d[0],d[2]),right=[d[2]/len,0,-d[0]/len]
         const mid=add(prev,d,.5)
         if(garden){
-           obox(base,add(mid,[0,.031,0]),mult(d,.501),[0,.217,0],mult(right,.144),[.711,.688,.633])
+           // Sink the footing below the cut bank and carry a stone coping
+           // past both faces. Keep the masonry courses at a fixed scale.
+           const ledge=(t,r)=>add(add(add(prev,d,t),right,r),[0,.195,0])
+           const corners=[ledge(-.002,-.369),ledge(1.002,-.369),ledge(1.002,.369),ledge(-.002,.369)]
+           const stone=[.582,.556,.509],foot=mult(stone,.24),drop=[0,-1.096,0]
+           for(let k=0;k<4;k++){
+             const a=corners[k],z=corners[(k+1)%4]
+             const bottom=base.color.length
+             base.quad(add(a,drop),add(z,drop),z,a,stone,(k%2?.738:len)*.52,1.48)
+             base.color.splice(bottom,6,...foot,...foot)
+           }
+           base.quad(...corners,stone,len*.52,.38)
+           const stones=Math.max(1,Math.round(len/.76))
+           for(let j=0;j<stones;j++){
+             const c=add(add(prev,d,(j+.5)/stones),[0,.219,0])
+             obox(b,c,mult(d,.496/stones),[0,.031,0],mult(right,.389),[.374,.371,.36])
+           }
            for(const y of [.374,.946])obox(b,add(mid,[0,y,0]),mult(d,.507),[0,.036,0],mult(right,.031),dark)
            const n=Math.max(2,Math.round(len/.143))
            for(let j=1;j<n;j++){
@@ -317,7 +334,10 @@ function boundaries(stage,rows){
      prev=p
    }
    const grp=new T.Group()
-   b.mesh(stage.solids[0],grp);metal.mesh(stage.solids[6],grp,false);base.mesh(stage.solids[1],grp);spent([b,base,metal])
+   b.mesh(stage.solids[0],grp);metal.mesh(stage.solids[6],grp,false)
+   const footing=base.mesh(stage.solids[1],grp)
+   if(footing)stage.meadow.exclude(footing.geometry)
+   spent([b,base,metal])
    const sphere=new T.Box3().setFromObject(grp).getBoundingSphere(new T.Sphere())
    stage.chunk(grp,sphere.center,sphere.radius,297)
    stage.scene.add(grp)

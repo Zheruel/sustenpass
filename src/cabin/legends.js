@@ -1,10 +1,12 @@
 import * as T from 'three'
 import {canvasTexture,tau} from '../model.js'
 import {decalUV,PRINT,warm} from './kit.js'
+import {crestMap} from '../coach/identity.js'
 
 // Silk-screened controls share a single coverage atlas. The badges and
 // control glyphs are drawn just once from paths, at a uniform texel density.
 const labels={
+ crest:[8,850,139,166],
  left:[5,5,488,184],right:[502,5,488,184],mode:[1004,5,248,248],horn:[1260,6,150,93],
  airbag:[1420,6,385,75],plus:[1815,5,99,99],minus:[1928,5,97,96],
  stalk:[5,202,487,144],cruise:[501,200,488,152],gt3:[5,361,537,143],
@@ -55,7 +57,12 @@ export function legendMap(){
    for(const [id,[x,y,W,H]] of Object.entries(labels)){
      c.save()
      c.beginPath();c.rect(x,y,W,H);c.clip();c.translate(x,y)
-     if(id==='left'){
+     if(id==='crest'){
+       const enamel=crestMap()
+       c.clearRect(0,0,W,H)
+       c.drawImage(enamel.image,0,0,W,H)
+       enamel.dispose()
+     }else if(id==='left'){
        lines(c,'M47 102H61V79Q61 66 77 66V92Q79 110 63 110M87 73Q101 88 87 101M100 62Q122 88 100 113M113 53Q144 87 113 121',6)
        for(let j=0;j<5;j++)circle(c,157,60+j*15,j>2?3.5:5,3,true)
        lines(c,'M416 21L437 45L416 69L395 45Z M401 122V151L429 136Z M440 117V156',6)

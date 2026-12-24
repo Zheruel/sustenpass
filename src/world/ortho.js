@@ -31,12 +31,12 @@ export const orthoMap=`
   if(held(0,p,256.))return vec4(measured(texture(ortho,vec3(p/1024.,0.)).rgb),.5);
   if(held(2,p,512.))return vec4(measured(texture(ortho,vec3(p/2048.,2.)).rgb),1.);
   if(held(4,p,1024.))return vec4(measured(texture(ortho,vec3(p/4096.,4.)).rgb),2.);
-  return vec4(measured(far),4.);
+  return vec4(measured(far),2.5);
  }
  vec4 orthoToneLod(vec2 p,vec3 far,float lod){
   if(held(0,p,256.))return vec4(measured(textureLod(ortho,vec3(p/1024.,0.),lod).rgb),.5);
   if(held(2,p,512.))return vec4(measured(textureLod(ortho,vec3(p/2048.,2.),max(0.,lod-1.)).rgb),1.);
-  return vec4(measured(far),4.);
+  return vec4(measured(far),2.5);
  }
  // xyz: normal and hollow (0.5 is even), a: 1 where there is any.
  vec4 orthoRelief(vec2 p){
@@ -69,7 +69,12 @@ export class Ortho{
  put(l,i,j,image){
   const {gl,stage:{renderer:r}}=this,p=r.properties.get(this.texture)
   r.state.activeTexture(gl.TEXTURE0);r.state.bindTexture(gl.TEXTURE_2D_ARRAY,p.__webglTexture)
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE)
+  // Keep the renderer's unpack cache in sync. A direct gl.pixelStorei here
+  // used to leave the next canvas upload (including the instruments) inverted.
+  r.state.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+  r.state.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false)
+  r.state.pixelStorei(gl.UNPACK_ALIGNMENT,4)
+  r.state.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE)
   gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,(i&3)*TILE,(j&3)*TILE,LEVELS[l].layer,TILE,TILE,1,gl.RGBA,gl.UNSIGNED_BYTE,image)
   this.stale=true
  }

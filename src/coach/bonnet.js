@@ -19,8 +19,8 @@ export function bonnet(u,q){
  const d=x-rib
  // Centre channel with twin creases, milled into the warm side of each
  // radiator exit. Each crease dies into the shut line ahead of the duct.
- const edge=5.8*smooth(-7,1,d)*smooth(46,-6,d)
- const valley=-10.6*smooth(-2,-9,d)*smooth(.54,.91,f)
+ const edge=6.9*smooth(-9,2,d)*smooth(47,-5,d)
+ const valley=-15.3*smooth(0,-11,d)*smooth(.26,.83,f)
  const outer=6.9*smooth(.28,.155,Math.abs(a-.842))*smooth(.24,.69,f)
  const y=mix(c,h,a*a)-14.8*Math.sin(a*Math.PI)**2*smooth(.02,.35,f)*smooth(1,.76,f)+
    (edge+valley-outer*smooth(.999,.846,a))*ridge*smooth(ca+16,cb+90,q)
@@ -53,12 +53,12 @@ function vent(body,s){
  for(const [a,b,k,c] of [
   [[-.6,.01,.55],[.75,11,.12],PAINT,blue],[[.75,11,.12],[2.5,13,1.3],PAINT,blue],
   [[2.5,13,1.3],[2.65,13,8],PAINT,blue],[[2.6,13,3.8],[5.3,14,2.1],BLACK,ink],
-  [[5.3,14,2.1],[9,15,3.6],BLACK,black],[[9,15,3.6],[12,17,23],ALLOY,trim],
-  [[12,17,23],[.2,15,28],BLACK,ink]
+  [[5.3,14,2.1],[8,15,3.6],BLACK,black],[[8,15,3.6],[10,17,10],ALLOY,trim],
+  [[10,17,10],[.2,15,16],BLACK,ink]
  ]){
    body.patch(k,c,56,1,(u,v)=>at(u,...(v?b:a)))
  }
- body.patch(GRILL,ink,22,6,(u,v)=>hole(u,v,19.5),(u,v)=>[u*32,v*11])
+ body.patch(GRILL,[.109,.117,.127],22,6,(u,v)=>hole(u,v,8.5),(u,v)=>[u*23,v*6])
  body.patch(BLACK,deep,12,4,(u,v)=>hole(u,v,42))
 }
 export function frontDeck(body){

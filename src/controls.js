@@ -5,13 +5,17 @@ const buttons={
   8:'KeyM',9:'Escape',12:'KeyN',13:'KeyU',14:'KeyX',15:'KeyF'
 }
 const controllerOnly=new Set(['ArrowLeft','ArrowUp','ArrowDown','ArrowRight','Space','Tab'])
-const axis=(value,dead=.075)=>Math.abs(value)>dead?Math.sign(value)*Math.pow((Math.abs(value)-dead)/(1-dead),1.34):0
+const axis=(value,dead=.075)=>{
+ const x=clamp((Math.abs(value)-dead)/(1-dead),0,1)
+ return Math.sign(value)*x*(.68+.32*x*x)
+}
+const pedal=value=>clamp((value-.035)/.945,0,1)
 
 /** Keyboard and standard-mapped gamepad share a single continuous input state.
  * Keep button edges separate so paddles never repeat between physics ticks. */
 export class Controls {
  constructor(canvas,command,startAudio){
-   this.value={gas:0,brake:0,steer:0,analog:false,handbrake:false,rewind:false}
+   this.value={gas:0,brake:0,steer:0,analog:false,analogPedals:false,handbrake:false,rewind:false}
    this.keys=new Set()
    this.command=command;this.startAudio=startAudio
    this.pad=null;this.onPad=null;this.axes=[0,0,0,0]
@@ -51,14 +55,14 @@ export class Controls {
  clear(){
    this.touch?.clear()
    this.keys.clear();this.padMask=0;this.drag=null;this.rear=false
-   Object.assign(this.value,{gas:0,brake:0,steer:0,analog:false,handbrake:false,rewind:false})
+   Object.assign(this.value,{gas:0,brake:0,steer:0,analog:false,analogPedals:false,handbrake:false,rewind:false})
  }
  sample(dt){
    const keys=this.keys
    const down=(a,b)=>keys.has(a)||keys.has(b)
    let gas=+down('KeyW','ArrowUp'),brake=+down('KeyS','ArrowDown')
    let steer=+down('KeyD','ArrowRight')-down('KeyA','ArrowLeft')
-   let analog=false,handbrake=keys.has('Space'),rear=keys.has('KeyB'),rewind=keys.has('KeyR')
+   let analog=false,analogPedals=false,handbrake=keys.has('Space'),rear=keys.has('KeyB'),rewind=keys.has('KeyR')
    let pads=null,pad=null,look=0,pitch=0
    if(!this.blocked){
      try{pads=navigator.getGamepads?.()}catch{this.blocked=true}
@@ -71,7 +75,7 @@ export class Controls {
      const x=axis(pad.axes[0]||0)
      analog=Math.abs(x)>.0001
      if(analog)steer=x
-     const rt=pad.buttons[7]?.value||0,lt=pad.buttons[6]?.value||0
+     const rt=pedal(pad.buttons[7]?.value||0),lt=pedal(pad.buttons[6]?.value||0)
      let mask=0
      for(let i=0;i<Math.min(17,pad.buttons.length);i++)if(pad.buttons[i].pressed)mask|=1<<i
      look=axis(pad.axes[2]||0,.15)
@@ -84,8 +88,11 @@ export class Controls {
      for(let i=0;i<4;i++)this.axes[i]=axis(pad.axes[i]||0,.12)
      this.padMask=mask
      rear||=!!(mask&1<<11);handbrake||=!!(mask&1);rewind||=!!(mask&8)
-     gas=Math.max(gas,rt>.03?rt:0)
-     brake=Math.max(brake,lt>.03?lt:0)
+     // Returning the stick to centre must not turn a trigger into a key.
+     analog||=this.padActive&&!steer
+     analogPedals=!gas&&!brake&&this.padActive
+     gas=Math.max(gas,rt)
+     brake=Math.max(brake,lt)
    }else{
      this.padMask=0;this.padActive=false;if(this.source==='pad')this.source='keys'
    }
@@ -96,7 +103,7 @@ export class Controls {
      if(Math.abs(this.tilt)<.001)this.tilt=0
    }
    this.rear=rear
-   Object.assign(this.value,{gas,brake,steer,analog,handbrake,rewind})
+   Object.assign(this.value,{gas,brake,steer,analog,analogPedals,handbrake,rewind})
    this.touch?.sample(this.value,dt)
    return this.value
  }

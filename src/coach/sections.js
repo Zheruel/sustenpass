@@ -4,6 +4,7 @@ import {linePatch,cubic,mirror} from './curves.js'
 import {mix,smooth,clamp} from '../route.js'
 
 export const frontAxle=-1296,rearAxle=1161
+export const spatTop=462
 export const frontJoint=-2165,rearJoint=1580
 export const cowl=-690
 

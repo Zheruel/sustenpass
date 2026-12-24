@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {windscreen} from './fx/windscreen.js'
 
 // The picture after the scene is drawn. The scene is kept as the square root
 // of light. First light in the air and the darkness of corners at half size,
@@ -38,7 +39,7 @@ void main(){
   vec2 here=centred(vScreen+.25*pixel);
   float z=eyeDepth(here);
   vec4 far=toWorld*vec4(here*2.-1.,1.,1.);
-  vec3 ray=far.xyz/far.w-eyeAt;
+  vec3 ray=far.xyz;
   ray/=dot(ray,eyeDir);
   float slant=length(ray);vec3 dir=ray/slant;
   float dist=z*slant;
@@ -168,6 +169,7 @@ void main(){
 // The picture gets its air before it is steadied, so nothing in it can crawl.
 const compose=common=>common+depthOf+`
 uniform sampler2D raw3d,beams,bounce;
+uniform sampler2D asphaltN;
 uniform mat4 toWorld;
 uniform vec3 eyeAt,eyeDir,airShaft;
 uniform float bounceGain;
@@ -176,7 +178,10 @@ uniform float moment;
 uniform vec2 airPixel;
 varying vec2 vScreen;
 // Half-size values that belong to the same surface as this pixel.
-vec3 placeAt(vec2 uv){float z=lens.x/(lens.y-texture2D(zmap,uv).r);vec4 f=toWorld*vec4(uv*2.-1.,1.,1.);vec3 r=f.xyz/f.w-eyeAt;return eyeAt+r/dot(r,eyeDir)*z;}
+vec3 offsetAt(vec2 uv){
+  vec3 direction=(toWorld*vec4(uv*2.-1.,1.,1.)).xyz;
+  return direction*(eyeDepth(uv)/dot(direction,eyeDir));
+}
 vec3 shine;
 vec4 half_(vec2 at,float z){
   vec2 cell=(floor(at/airPixel-.5)+.5)*airPixel;
@@ -196,7 +201,7 @@ void main(){
   vec4 b=half_(vScreen,z);
   vec3 L=c*c;
   vec4 far=toWorld*vec4(vScreen*2.-1.,1.,1.);
-  vec3 ray=far.xyz/far.w-eyeAt;ray/=dot(ray,eyeDir);
+  vec3 ray=far.xyz;ray/=dot(ray,eyeDir);
   float slant=length(ray);vec3 dir=ray/slant;
   if(depth<1.){
     // Corners lose the light of the sky, not that of the sun, and what is
@@ -211,32 +216,57 @@ void main(){
     // Wet road: whatever stands behind it stands on its head in it. Follow
     // the mirrored ray through the picture until it is behind something.
     if(raw_.a>1.6&&rain>.02){
-      vec2 px=airPixel*4.;vec3 at=eyeAt+dir*dist,n=normalize(cross(placeAt(vScreen+vec2(px.x,0.))-placeAt(vScreen-vec2(px.x,0.)),placeAt(vScreen+vec2(0.,px.y))-placeAt(vScreen-vec2(0.,px.y))));if(n.y<0.)n=-n;
+      vec2 px=airPixel*4.;
+      vec3 offset=dir*dist,at=eyeAt+offset;
+      vec3 dx=offsetAt(vScreen+vec2(px.x,0.))-offsetAt(vScreen-vec2(px.x,0.));
+      vec3 dy=offsetAt(vScreen+vec2(0.,px.y))-offsetAt(vScreen-vec2(0.,px.y));
+      vec3 n=normalize(cross(dx,dy));
+      if(n.y<0.)n=-n;
       // At its own edges the road has no neighbours to ask.
       if(!(n.y>.93))n=vec3(0.,1.,0.);
-      float wet_=min(1.,raw_.a-2.+.02),j=ign(gl_FragCoord.xy+5.588*mod(moment*60.,64.)),rough=mix(.075,.012,wet_);
-      vec2 w0=at.xz*3.1,w1=at.xz*vec2(11.3,9.7)+t*.4;n=normalize(n+vec3(fb(w0)+.6*fb(w1)-.8,0.,fb(w0.yx+37.)+.6*fb(w1.yx+61.)-.8)*rough*.55);
-      vec3 r=reflect(dir,n);r=normalize(r+vec3(0.,(j-.5)*rough*2.2,0.));r.y=max(r.y,.004);
-      float F=.02+.98*pow(1.-clamp(-dot(dir,n),0.,1.),5.),s=.25+.3*j,was=0.,got=0.,way_=0.;vec2 uv=vec2(0.);
+      float wet_=clamp(raw_.a-2.,0.,1.),j=ign(gl_FragCoord.xy+5.588*mod(moment*60.,64.));
+      float rough=mix(.054,.008,smoothstep(.03,.93,wet_));
+      vec2 w0=at.xz*2.3,w1=at.xz*vec2(11.3,9.7)+t*.36;
+      vec2 waves=vec2(fb(w0)+.6*fb(w1),fb(w0.yx+37.)+.6*fb(w1.yx+61.))-.8;
+      // The same exposed stones break up the reflection and the light
+      // under it. A deeper pool covers the high points.
+      vec2 grain=texture2D(asphaltN,mat2(.108,.076,-.076,.108)*at.xz,-.8).xy*2.-1.;
+      vec2 tilt=rough*(waves*.21+grain*1.54);
+      vec3 waterN=normalize(n+vec3(tilt.x,0.,tilt.y));
+      vec3 r=normalize(reflect(dir,waterN)+vec3(0.,(j-.5)*rough*1.37,0.));
+      r=normalize(r+n*max(0.,.004-dot(n,r)));
+      float F=.02+.98*pow(1.-sat(-dot(dir,waterN)),5.);
+      float s=.25+.3*j,was=0.,got=0.,way_=0.;vec2 uv=vec2(0.);
+      // Project the whole ray once. Until the perspective divide, every
+      // trial point (including the bisection) is a point on the same line.
+      vec4 vanishing=worldTo*vec4(r,0.);
+      vec3 start=vec3(vScreen,1.)*z,step_=vec3((vanishing.xy+vanishing.w)*.5,vanishing.w);
       if(F>.03)for(int i=0;i<11;i++){
-        vec4 q=worldTo*vec4(at+r*s,1.);uv=q.xy/q.w*.5+.5;
-        if(q.w<.1||any(greaterThan(abs(uv-.5),vec2(.5))))break;
-        float zb=lens.x/(lens.y-texture2D(zmap,uv).r),d=q.w-zb;
+        vec3 q=start+s*step_;uv=q.xy/q.z;
+        if(q.z<.1||any(greaterThan(abs(uv-.5),vec2(.5))))break;
+        float zb=eyeDepth(uv),d=q.z-zb;
         if(d>0.&&d<.4+s*.5&&zb<4000.){
           float a=was,b=s;
-          for(int k=0;k<4;k++){float m=.5*(a+b);q=worldTo*vec4(at+r*m,1.);uv=q.xy/q.w*.5+.5;if(q.w>lens.x/(lens.y-texture2D(zmap,uv).r))b=m;else a=m;}
+          for(int k=0;k<4;k++){float m=.5*(a+b);q=start+m*step_;uv=q.xy/q.z;if(q.z>eyeDepth(uv))b=m;else a=m;}
           vec2 e=smoothstep(vec2(.5),vec2(.44),abs(uv-.5));got=e.x*e.y;way_=s;break;
         }
         was=s;s*=1.62;s+=.1;
       }
       // Mountains are so far away that only the direction counts.
       if(got==0.&&F>.03){
-        vec4 q=worldTo*vec4(r,0.);vec2 u2=q.xy/max(q.w,.001)*.5+.5;
-        if(q.w>.05&&all(lessThan(abs(u2-.5),vec2(.5)))){float zb=lens.x/(lens.y-texture2D(zmap,u2).r);if(zb>45.&&zb<20000.){vec2 e=smoothstep(vec2(.5),vec2(.40),abs(u2-.5));uv=u2;way_=zb;got=e.x*e.y*smoothstep(45.,90.,zb);}}
+        vec2 u2=step_.xy/max(step_.z,.001);
+        if(step_.z>.05&&all(lessThan(abs(u2-.5),vec2(.5)))){float zb=eyeDepth(u2);if(zb>45.&&zb<20000.){vec2 e=smoothstep(vec2(.5),vec2(.40),abs(u2-.5));uv=u2;way_=zb;got=e.x*e.y*smoothstep(45.,90.,zb);}}
       }
-      vec3 over=skyColour(r);over*=over;if(airLayer.w>0.)over=skyBehind(over,at,r,1.-shade);over*=exposure*(1.-shade);
+      vec3 over=vec3(0.);
+      if(got<1.){
+        over=skyColour(r);over*=over;
+        if(airLayer.w>0.)over=skyBehind(over,at,r,1.-shade);
+        over*=exposure*(1.-shade);
+      }
       if(got>0.){vec3 h=min(texture2D(raw3d,uv).rgb,vec3(2.5));h*=h;if(way_>30.)h=throughAir(h/exposure,at,r,way_,b.a,1.-shade*.9)*exposure;over=mix(over,h,got);}
-      L=mix(L,over,F*mix(.62,1.,wet_)*rain);
+      float grainLight=clamp(grain.x*.72+grain.y*.55,-.17,.23);
+      float specular=(mix(.238,.83,wet_)+grainLight*(1.-wet_))*smoothstep(.021,.069,F);
+      L=mix(L,over,F*specular*rain);
     }
     // A wood or a slope far away is full of shadows that are smaller than a
     // pixel. No texture has them: what is dark gets darker and loses its
@@ -248,7 +278,9 @@ void main(){
       L=mix(L,vec3(y)*vec3(.90,1.03,1.03)*exposure,away*.22*deep);
       L*=1.-away*.30*deep;
     }
-    if(dist>3.)L=throughAir(L/exposure,eyeAt,dir,dist,b.a,1.-shade*.9)*exposure;
+    // Let the veil grow continuously from the windscreen. A hard cut
+    // draws a dark arc on nearby pavement when the car enters cloud.
+    if(dist>1.3)L=mix(L,throughAir(L/exposure,eyeAt,dir,dist,b.a,1.-shade*.9)*exposure,smoothstep(1.3,7.,dist));
   }else if(airLayer.y+airLayer.w>0.)L=skyBehind(L/exposure,eyeAt,dir,1.-shade)*exposure;
   L+=airShaft*airShaft*b.r;
   L=sqrt(clamp(L,0.,49.));
@@ -358,13 +390,14 @@ void main(){
   if(!(gain>.01&&gain<9.))gain=1.;
   gl_FragColor=vec4(gain);
 }`
-const develop=depthOf+`
+const develop=throughGlass=>depthOf+`
 uniform sampler2D image,glow,gain,air,travel;
 uniform float guard,airy,shutter,grain,moment,rush,moodGain;
 uniform vec2 airPixel,pixel;
 uniform vec3 heat;
 uniform vec4 grade;
 uniform float strength,heatDepth;
+${throughGlass?windscreen:''}
 in vec2 vScreen;
 // Smoke is drawn at half size. Near an edge take the half-size neighbours
 // that lie at the same depth, or it would leak around the car.
@@ -384,7 +417,7 @@ vec4 airAt(vec2 at){
 float hash(vec2 p){vec3 n=fract(vec3(p.xyx)*.1031);n+=dot(n,n.yzx+33.33);return fract((n.x+n.y)*n.z);}
 // The response of film: every colour leaves the straight line gently and
 // bright ones go towards white, as in AgX by Troy Sobotka.
-vec3 filmic(vec3 L){
+vec3 filmic(vec3 L,float chroma){
   const mat3 into=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104);
   const mat3 back=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116);
   vec3 x=clamp((log2(max(into*L,1e-10))+12.47393)/16.5,0.,1.),q=x*x,w=q*q;
@@ -392,7 +425,7 @@ vec3 filmic(vec3 L){
   // Grade: slope for red and blue, contrast, strength of colour.
   x=min(1.13*pow(max(x*vec3(grade.x,1.,grade.y),0.),vec3(grade.z)),1.);
   float y=dot(x,vec3(.2126,.7152,.0722));
-  return clamp(back*(y+grade.w*(x-y)),0.,1.);
+  return clamp(back*(y+grade.w*(1.+chroma)*(x-y)),0.,1.);
 }
 void main(){
   vec2 at=vScreen;
@@ -430,7 +463,10 @@ void main(){
     // Give back the edge that averaging took.
     vec3 n=texture2D(image,at+vec2(0.,pixel.y)).rgb,s=texture2D(image,at-vec2(0.,pixel.y)).rgb,e=texture2D(image,at+vec2(pixel.x,0.)).rgb,o=texture2D(image,at-vec2(pixel.x,0.)).rgb;
     vec3 low=min(c,min(min(n,s),min(e,o))),high=max(c,max(max(n,s),max(e,o)));
-    c=clamp(c+(c-.25*(n+s+e+o))*.30*(1.-smoothstep(.3,1.1,far)),low*.96,high*1.04);
+    // Restore fine, low-contrast detail more than hard silhouettes.
+    float contrast=dot((high-low)/max(high+low,vec3(.065)),vec3(.26,.64,.10));
+    float amount=mix(.96,.27,smoothstep(.08,.51,contrast));
+    c=clamp(c+(c-.25*(n+s+e+o))*amount*(1.-smoothstep(.45,1.15,far)),low*.94,high*1.06);
   }
   if(airy>.5){
     vec4 a=airAt(at);
@@ -438,17 +474,29 @@ void main(){
     float most=1.-.24*guard,k=min(1.,most/max(.001,1.-a.a));
     c=c*(1.-(1.-a.a)*k)+a.rgb*k;
   }
+  ${throughGlass?'c=glassView(c,vScreen,z);':''}
   // From here on it is light, not its square root.
   vec3 L=c*c;
   vec3 halo=textureLod(glow,vScreen,1.2).rgb*.40+textureLod(glow,vScreen,2.9).rgb*.33+textureLod(glow,vScreen,4.6).rgb*.27;
   // Light that strays in the glass, wide and faint, when the sun is near.
-  L+=halo*.075+textureLod(glow,vScreen,6.2).rgb*vec3(.055,.048,.040);
+  L+=halo*.062+textureLod(glow,vScreen,6.2).rgb*vec3(.036,.032,.030);
   L*=texture2D(gain,vec2(.5)).r*moodGain;
   L*=1.05-.62*corner;
+  // The sensor matrix and the film shoulder both pull high-chroma paint
+  // towards grey. Recover the pigment's midtones using the vehicle mask,
+  // leaving reflected clouds, dark glass and clipped speculars alone.
+  float peak=max(L.r,max(L.g,L.b));
+  float purity=1.-min(L.r,min(L.g,L.b))/max(.001,peak);
+  float chroma=.49*smoothstep(.64,.99,purity)*smoothstep(.024,.26,peak)
+               *(1.-smoothstep(.81,2.4,peak))*smoothstep(.8,1.,go.z);
+  // Narrow-band red from an LED clips a single channel. Preserve the
+  // red shoulder after the sensor matrix spreads it to green and blue.
+  float red=(L.r-max(L.g,L.b))/max(.001,peak);
+  chroma+=.61*smoothstep(.93,.991,red)*smoothstep(.82,2.17,peak)*smoothstep(.8,1.,go.z);
   // An eye and a sensor see green with some red in it: leaves are olive,
   // not emerald.
-  L=1.95*vec3(dot(L,vec3(.845,.15,.005)),dot(L,vec3(.03,.93,.04)),dot(L,vec3(.0,.03,.97)));
-  vec3 v=filmic(L);
+  L=1.95*vec3(dot(L,vec3(.9,.096,.004)),dot(L,vec3(.025,.933,.042)),dot(L,vec3(.0,.047,.953)));
+  vec3 v=filmic(L,chroma);
   float grey=dot(v,vec3(.2126,.7152,.0722));
   // Grain that belongs to the midtones, and dither for the sky.
   float g=hash(gl_FragCoord.xy+fract(moment*7.13)*vec2(517.,331.))+hash(gl_FragCoord.yx+fract(moment*3.71)*vec2(217.,731.))-1.;
@@ -491,10 +539,11 @@ export class Optics{
    this.last=M();this.body=M();this.inv=M();this.at=new T.Vector4()
    this.location=new T.Vector3(1e8,0,0)
    this.frame=0;this.ink=new T.Color()
-   this.u={air:{value:this.air.texture},airy:{value:0},airPixel:V(),lens:V(),grain:{value:1},spread:V(),interval:{value:0},inside:{value:0},meter:{value:null},gain:{value:null},hdr:{value:null},history:{value:null},zmap:{value:depth},
+   this.u={wiper:{value:new T.Vector4()},air:{value:this.air.texture},airy:{value:0},airPixel:V(),lens:V(),grain:{value:1},spread:V(),interval:{value:0},inside:{value:0},meter:{value:null},gain:{value:null},hdr:{value:null},history:{value:null},zmap:{value:depth},
      previous:{value:M()},carPrevious:{value:M()},local:{value:M()},moverLocal:{value:[M(),M(),M()]},moverPrevious:{value:[M(),M(),M()]},movers:{value:0},shake:V(),pixel:V(),shutter:{value:0},retention:{value:0},
      image:{value:null},travel:{value:null},glow:{value:this.bloom.texture},raw:{value:this.rough.textures[0]},raw3d:{value:this.main.texture},turnOf:{value:0},beams:{value:this.beams.textures[0]},bounce:{value:this.beams.textures[1]},rawBounce:{value:this.rough.textures[1]},bounceGain:{value:2.6},wide:{value:1},worldTo:{value:M()},above:{value:null},aboveAt:{value:new T.Vector4()},
      toWorld:{value:M()},eyeAt:{value:new T.Vector3()},eyeDir:{value:new T.Vector3()},tanHalf:V(),march:{value:1},
+     eyeToBody:{value:M()},
      rush:{value:0},guard:{value:0},moment:{value:0},heat:{value:new T.Vector3()},strength:{value:0},heatDepth:{value:0}}
  }
  /** The passes share light and sky with the scene, so they need its values. */
@@ -507,7 +556,11 @@ export class Optics{
    this.integrate=pass(integrate,u,T.GLSL3)
    this.bright=pass(bright,u)
    this.adapt=pass(adapt,u)
-   this.develop=pass(develop,u)
+   // Keep the curved-glass intersections out of other cameras' full-screen
+   // shaders. Compile the wet variant at load, before the first downpour.
+   this.develop=pass(develop(false),u)
+   this.wetGlass=pass(develop(true),u)
+   stage.renderer.compile(this.wetGlass,this.draw)
  }
  /** A new shot: nothing of the last picture can be reused. */
  cuts(stage,c){return stage.camera.position.distanceToSquared(this.location)>25||stage.view!==this.view||c.time<this.clock}
@@ -535,9 +588,16 @@ export class Optics{
    r.render(scene,camera)
    this.stats={...r.info.render}
    this.inv.multiplyMatrices(proj,camera.matrixWorldInverse).invert()
-   u.toWorld.value.copy(this.inv)
+   // Optical rays and depth differences are relative to the camera. An
+   // absolute far point would lose precision subtracting kilometres
+   // to recover millimetres of height in a road reflection.
+   u.worldTo.value.copy(camera.matrixWorldInverse).setPosition(0,0,0).premultiply(proj)
+   u.toWorld.value.copy(u.worldTo.value).invert()
    u.previous.value.multiplyMatrices(this.last,this.inv)
-   u.local.value.copy(body.matrixWorld).invert().multiply(this.inv)
+   u.local.value.copy(body.matrixWorld).invert()
+   const wet=stage.view===2&&u.wiper.value.z>.01
+   if(wet)u.eyeToBody.value.multiplyMatrices(u.local.value,camera.matrixWorld)
+   u.local.value.multiply(this.inv)
    u.carPrevious.value.multiplyMatrices(this.last,this.body).multiply(u.local.value)
    const others=stage.rivals?.near(3)||[]
    u.movers.value=others.length
@@ -559,7 +619,7 @@ export class Optics{
    this.body.copy(body.matrixWorld)
    proj.elements[8]=proj.elements[9]=0
    this.last.multiplyMatrices(proj,camera.matrixWorldInverse)
-   u.worldTo.value.copy(this.last);const n=camera.near,f=camera.far;u.lens.value.set(n*f/(f-n),f/(f-n))
+   const n=camera.near,f=camera.far;u.lens.value.set(n*f/(f-n),f/(f-n))
    u.tanHalf.value.set(1/proj.elements[0],1/proj.elements[5])
    u.eyeAt.value.copy(camera.position);camera.getWorldDirection(u.eyeDir.value)
    this.haze(stage,c)
@@ -578,7 +638,7 @@ export class Optics{
    u.meter.value=this.meter.texture
    r.setRenderTarget(this.gain);r.render(this.adapt,this.draw)
    u.gain.value=this.gain.texture
-   r.setRenderTarget(null);r.render(this.develop,this.draw)
+   r.setRenderTarget(null);r.render(wet?this.wetGlass:this.develop,this.draw)
    const prev=this.meter;this.meter=this.gain;this.gain=prev
    this.current=history;this.history=current
  }

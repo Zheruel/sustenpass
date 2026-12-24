@@ -43,8 +43,11 @@ const noise=`
   float a=cell(p*4.,4.)*.6+cell(p*8.,8.)*.28+cell(p*16.,16.)*.12;
   float b=cell(p*6.,6.)*.55+cell(p*12.,12.)*.3+cell(p*24.,24.)*.15;
   float w=value(p*3.+5.,3.)*.6+value(p*6.+9.,6.)*.3+value(p*12.,12.)*.1;
-  gl_FragColor=vec4(sqrt(sat(a))*.62+v*.38,b,w,1.);
- }`.replace(/sat\(a\)/,'clamp(a,0.,1.)')
+  // An independent curl at the edge of the volume. Reusing the weather
+  // field here makes all the clouds taper to the same rounded outline.
+  float fray=value(p*9.+3.,9.)*.58+value(p*19.+1.,19.)*.29+value(p*38.+8.,38.)*.13;
+  gl_FragColor=vec4(sqrt(clamp(a,0.,1.))*.62+v*.38,b,w,fray);
+ }`
 
 const field=`
  uniform highp sampler3D volume;
@@ -54,17 +57,25 @@ const field=`
  float density(vec3 p,float height,bool fine){
   vec3 q=vec3(p.x,p.y,p.z)/${PERIOD}.;
   // Heaps of one or two kilometres, in loose herds with blue between them.
-  float herd=texture(volume,vec3(q.xz,.31)).b,heap=texture(volume,vec3(q.zx*3.+.37,.77)).b;
-  float c=smoothstep(.60-cover*.42,.80-cover*.42,heap*.62+herd*.38);
-  if(c<=.0)return 0.;
-  float a=texture(volume,vec3(q.xz*5.,q.y*5.+.13)).r;
-  // Flat below, heaped above, taller where there is more of it.
-  float form=smoothstep(0.,.07,height)*smoothstep(.14+.90*c,.04+.36*c,height);
-  float d=a-mix(1.02,.40,c*form)*(.55+.45*smoothstep(0.,.25,c))-.22*(1.-form);
+  vec4 weather=texture(volume,vec3(q.xz,.31));
+  // Tops lean with the wind. Their bases vary with the condensation
+  // height, but drift with the same air as the moving shadow on the land.
+  vec2 xz=q.xz-height*vec2(.014,.007);
+  vec4 cell=texture(volume,vec3(xz.yx*3.+.37,.77));
+  float c=smoothstep(.566-cover*.42,.803-cover*.42,cell.b*.61+weather.b*.39);
+  if(c<=.02)return 0.;
+  vec4 billows=texture(volume,vec3(xz*5.,q.y*5.+.13));
+  float bottom=.02+.105*weather.a+.092*(billows.b-.5);
+  float top=.18+c*(.56+.51*cell.a)+.21*(billows.a-.5);
+  float form=smoothstep(bottom-.055,bottom+.085,height)*(1.-smoothstep(.31*top,top,height));
+  float d=billows.r-mix(1.02,.413,c*form)*(.55+.45*smoothstep(0.,.25,c))-.22*(1.-form);
   if(d<=0.)return 0.;
   if(fine){
-   float e=texture(volume,vec3(q.xz*21.,q.y*21.)).g*.65+texture(volume,vec3(q.zx*52.,q.y*52.)).g*.35;
-   d-=(1.-e)*mix(.16,.40,smoothstep(0.,.5,height))*(1.-smoothstep(.16,.60,d));
+   vec4 swirls=texture(volume,vec3(xz*17.,q.y*18.)+.11*billows.gba);
+   vec4 filaments=texture(volume,vec3(xz.yx*49.,q.y*51.)+.057*swirls.abg);
+   float e=swirls.g*.61+filaments.g*.27+filaments.a*.12;
+   d-=(1.-e)*mix(.154,.36,smoothstep(0.,.56,height))*(1.-smoothstep(.17,.61,d));
+   d+=(swirls.a-.5)*.11+.081*(filaments.a-.5);
   }
   return max(0.,d)*shape;
  }`
@@ -82,9 +93,9 @@ const march=field+`
   // The layer follows the round earth, so it meets the horizon.
   float near=(${BASE}.-eyeHeight)/(d.y+.022),far=(${TOP}.-eyeHeight)/(d.y+.022);
   float span=min(far-near,5200.);
-  const int N=44;
-  float dt=span/float(N),t=near+dt*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  float mu=dot(d,lightFrom),lobe=.62*phase(.62,mu)+.42*phase(-.18,mu)+.09*phase(.93,mu);
+  const int N=48;
+  float dt=span/float(N),t=near+dt*(.31+.38*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))));
+  float mu=dot(d,lightFrom),lobe=.61*phase(.64,mu)+.44*phase(-.2,mu)+.052*phase(.93,mu);
   vec3 sum=vec3(0.);float T0=1.,depth=0.,weight=0.;
   for(int i=0;i<N;i++){
    vec3 p=vec3(origin.x,0.,origin.y)+d*t;
@@ -92,13 +103,13 @@ const march=field+`
    p.y=height*${TOP-BASE}.;
    float s=density(p,height,true);
    if(s>.001){
-    float shadow=0.,step1=42.;vec3 l=p;float up=height;
-    for(int j=0;j<5;j++){l+=lightFrom*step1;up+=lightFrom.y*step1/${TOP-BASE}.;if(up>1.||up<-.1)break;shadow+=density(l,up,j<2)*step1;step1*=1.75;}
+    float shadow=0.,step1=25.;vec3 l=p;float up=height;
+    for(int j=0;j<6;j++){l+=lightFrom*step1;up+=lightFrom.y*step1/${TOP-BASE}.;if(up>1.||up<-.1)break;shadow+=density(l,up,j<2)*step1;step1*=1.81;}
     // Light that has been scattered often gets further than light that has not.
-    float beam=1.25*exp(-shadow*.042)+.27*exp(-shadow*.0085)+.05*exp(-shadow*.0016);
+    float beam=1.31*exp(-shadow*.051)+.29*exp(-shadow*.0091)+.042*exp(-shadow*.0016);
     float powder=1.-.55*exp(-s*30.);
-    vec3 glow=sunInk*beam*lobe*powder*.60*mix(.42,1.18,smoothstep(.05,.7,height))+mix(baseInk,skyInk,smoothstep(.05,.95,height)*(.55+.45*exp(-shadow*.02)));
-    float a=1.-exp(-s*dt*.030);
+    vec3 glow=sunInk*beam*lobe*powder*.67*mix(.42,1.22,smoothstep(.045,.65,height))+mix(baseInk*.86,skyInk,smoothstep(.04,.77,height)*(.55+.45*exp(-shadow*.02)));
+    float a=1.-exp(-s*dt*.036);
     sum+=T0*a*glow;depth+=T0*a*t;weight+=T0*a;T0*=1.-a;
     if(T0<.02)break;
    }
@@ -109,9 +120,13 @@ const march=field+`
   sum=mix(sum,farInk*(1.-T0),haze);
   // Cirrus far above: ice drawn out by the wind, in a few loose veils.
   vec2 v=d.xz*(9200./(d.y+.03))/${PERIOD}.+origin/${PERIOD}.*.4,w=mat2(.86,.51,-.51,.86)*v;
-  w+=(texture(volume,vec3(w*.9,.5)).b-.5)*vec2(.05,.16);
-  float veil=smoothstep(.44,.74,texture(volume,vec3(w*vec2(.42,.75)+.21,.12)).b),comb=texture(volume,vec3(w*vec2(.9,3.1),.63)).r*.62+texture(volume,vec3(mat2(.96,.28,-.28,.96)*w*vec2(1.7,7.3)+.4,.27)).r*.38;
-  float ci=veil*smoothstep(.36,.92,comb)*.34*smoothstep(.05,.30,d.y);
+  w+=(texture(volume,vec3(w*.9,.5)).b-.5)*vec2(.052,.15);
+  float veil=smoothstep(.42,.71,texture(volume,vec3(w*vec2(.42,.75)+.21,.12)).b);
+  vec4 ice=texture(volume,vec3(w*vec2(1.1,4.7),.63));
+  vec4 streaks=texture(volume,vec3(mat2(.96,.28,-.28,.96)*w*vec2(1.7,11.3)+.4,.27));
+  float curl=texture(volume,vec3(w*vec2(4.6,31.7)+ice.ba*.32,.56)).a;
+  float comb=ice.r*.45+streaks.r*.26+streaks.a*.19+curl*.1;
+  float ci=veil*smoothstep(.44,.79,comb)*.116*smoothstep(.09,.34,d.y);
   sum+=T0*ci*(sunInk*(.30+.55*phase(.55,mu))+skyInk*.8);T0*=1.-ci;
   float edge=smoothstep(.012,.05,d.y);
   sum=mix(farInk*(1.-T0)*.0,sum,edge);T0=mix(1.,T0,edge);
@@ -135,7 +150,7 @@ export class Clouds{
  constructor(stage){
   this.stage=stage;const r=stage.renderer,{u}=stage
   this.camera=new T.OrthographicCamera()
-  const N=64,volume=new T.WebGL3DRenderTarget(N,N,N,{depthBuffer:false,minFilter:T.LinearFilter,magFilter:T.LinearFilter})
+  const N=88,volume=new T.WebGL3DRenderTarget(N,N,N,{depthBuffer:false,minFilter:T.LinearFilter,magFilter:T.LinearFilter})
   volume.texture.wrapS=volume.texture.wrapT=volume.texture.wrapR=T.RepeatWrapping
   const make=screen(noise,{slice:{value:0}})
   for(let i=0;i<N;i++){make.material.uniforms.slice.value=(i+.5)/N;r.setRenderTarget(volume,i);r.render(make,this.camera)}

@@ -107,6 +107,22 @@ export class Effects{
    // Marks: rubber on tarmac, a furrow beside it.
    const white=wild?ground==='snow':edge===5&&soil>0
    if(fly){pen?.touch(id*4+w,x,y,z,-sn,cs,.1,0,clock);continue}
+   const depth=wild?this.stage.world.waterDepth(x,z,c.y):0
+   if(depth>.026){
+    pen?.touch(id*4+w,x,y,z,-sn,cs,.1,0,clock)
+    const throwOut=side>0?1:-1,flow=smooth(1.7,14,u)*smooth(.02,.21,depth)
+    const top=this.stage.world.land(x,z)+depth
+    if(id===0)this.grime=Math.max(.05,this.grime-flow*.23*dt)
+    for(let i=t.count('ford'+w,241*flow*detail,dt);i--;){
+     const fling=throwOut*(.61+3.1*R()),a=R()*dt
+     this.bit('drop',x-vx*a,top+.018,z-vz*a,vx*.31-sn*fling,.8+3.45*R(),vz*.31+cs*fling,.008,.023,.55,.73,[.76,.856,.912],top)
+    }
+    for(let i=t.count('mist'+w,52*flow*detail,dt);i--;){
+     const fling=throwOut*(1.16+1.21*R())
+     this.dust(x,top+.02,z,vx*.13-sn*fling,.63+R(),vz*.13+cs*fling,.92,.19,[.813,.876,.919],.72)
+    }
+    continue
+   }
    pen?.touch(id*4+w,x,y,z,-sn,cs,back?.152:.124,soil>.3?.55*soil*smooth(1,5,u):clamp((k-.16)*1.25,0,.92),clock,white?2:soil>.3?1:0)
    const throwX=vx*.22,throwZ=vz*.22,turn=(side>0?1:-1)
    if(soil<.5&&k>.12){

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {Kit,canvasTexture,sides} from './model.js'
-import {wheel} from './coach/wheels.js'
+import {wheel,wheelIndex} from './coach/wheels.js'
+import {wipers} from './coach/wipers.js'
 import {cockpit} from './cockpit.js'
 import {spill} from './fx/lights.js'
 import {finish,pigment,SHARK} from './finish.js'
@@ -88,10 +89,10 @@ export function makeCar(stage,transfer=null,packed=null){
  contact.rotation.x=-Math.PI*.5;contact.position.y=.023
  contact.renderOrder=2
  scaffold.add(contact)
- const glow=spill(stage,materials.uniforms.braking);glow.material.uniforms.front.value=0;scaffold.add(glow);(stage.warm||=[]).push(on=>glow.visible=on)
+ const glow=spill(stage,materials.uniforms.braking,materials.uniforms.backing);glow.material.uniforms.front.value=0;scaffold.add(glow);(stage.warm||=[]).push(on=>glow.visible=on)
  // What other cars are made of. See rivals.js.
  stage.kit={uniforms:materials.uniforms,vertexShader:materials.vertexShader,fragmentShader:materials.fragmentShader,contact}
- const {uniforms}=materials,hubs=scaffold.children.slice(1,5).map(o=>[o,o.position.y,(o.position.z>0?2:0)+(o.position.x>0?1:0)])
+ const {uniforms}=materials,hubs=scaffold.children.slice(1,5).map(o=>[o,o.position.y,wheelIndex(o.position.z<0,o.position.x)])
  /** The dents of the physics, in the space of the drawing. */
  let dented=''
  function dents(c){
@@ -100,15 +101,18 @@ export function makeCar(stage,transfer=null,packed=null){
   uniforms.dents.value=d.dents.length;uniforms.rubs.value.set(...d.rubs)
   d.dents.forEach((q,i)=>{uniforms.dentA.value[i].set(q.r,q.h,.191-q.f,q.size);uniforms.dentB.value[i].set(-q.dr,-q.dh,q.df,q.deep)})
  }
+ const wipe=wipers(stage,ext,materials.opaque)
  let then=NaN,ember=0
  // From where one drives, a pixel covers several millimetres of car. What is
  // smaller goes: see lean.js. Near cameras and large pictures get it all.
  const forms=[]
  if(packed){
-  const fine=new Set([1,4,5,6,7,18,20,21,41,42,44,46])
-  for(const [name,size] of [['body',.006],['dashboard',.02],['seats',.022],['front rim',.006],['rear rim',.006],['front brake',.007],['rear brake',.007]])scaffold.traverse(m=>{
+  // Rims have their own speed-dependent index ranges. Reducing their
+  // triangles here would move the boundary between the disc and spokes.
+  const fine=new Set([1,4,5,6,7,8,10,18,20,21,41,42,44,46])
+  for(const [name,size] of [['body',.006],['dashboard',.02],['seats',.022],['front brake',.003],['rear brake',.003]])scaffold.traverse(m=>{
    if(m.name!==name||!m.isMesh)return
-   const g=m.geometry,full=g.index;forms.push([g,full,lean(g,k=>name==='body'&&fine.has(k)||k===21||k===22?0:name==='body'&&k===45?.003:size)])})
+   const g=m.geometry,full=g.index;forms.push([g,full,lean(g,k=>name==='body'&&fine.has(k)||k===23?0:name==='body'&&k===45?.003:size)])})
  }
  let small=false
  const eyeAt=new T.Vector3()
@@ -118,13 +122,14 @@ export function makeCar(stage,transfer=null,packed=null){
  return {root,body,ext,materials,pipes,
  /** Body colour as '#rrggbb', at once. metal 0 to 1 is chosen by the colour
   * unless given. Nothing brings back Shark Blue. */
- paint(hex=SHARK,metal){const p=pigment(hex||SHARK,hex===SHARK||!hex?.3:metal);uniforms.paint.value.copy(p.paint);uniforms.flake.value=p.flake},
+ paint(hex=SHARK,metal){const p=pigment(hex||SHARK,hex===SHARK||!hex?.055:metal);uniforms.paint.value.copy(p.paint);uniforms.flake.value=p.flake},
  /** Colour of the forged wheels. */
  rims(hex){if(hex)uniforms.rim.value.copy(pigment(hex).paint);else uniforms.rim.value.set(.0205,.0212,.0232)},
  /** Number plates, up to about 14 characters. */
  plate(text='BE · 911 992'){ext.userData.plate(String(text).toUpperCase().slice(0,16))},
  update(c,mode){
   interior(c,mode)
+  wipe(c)
   materials.uniforms.glassFade.value=mode===2?0:1
   scaffold.children.slice(1,5).forEach(w=>w.visible=mode===0)
   root.position.set(c.x,c.y+.004,c.z)
@@ -154,9 +159,8 @@ export function makeCar(stage,transfer=null,packed=null){
   for(const [o,y,i] of hubs)o.position.y=y+c.susp[i]
   materials.uniforms.roadUp.value.set(0,1,0).applyQuaternion(root.quaternion)
   wheels.forEach(fn=>fn(c))
-  const speeds=c.axleSpeeds
-  materials.uniforms.axleMotion.value.set(.5*(speeds[0]+speeds[2]),.5*(speeds[1]+speeds[3]))
   materials.uniforms.braking.value=smooth(.03,.24,c.brake)
+  materials.uniforms.backing.value=c.gear===0?1:0
   glow.visible=mode===0&&(stage.u.nightfall.value>.02||stage.u.shade.value>.02)
  }}
 }

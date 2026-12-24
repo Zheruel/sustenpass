@@ -29,7 +29,7 @@ function save({geometry:g,name}){
  for(let i=0;i<n;++i){
    const k=kind.getX(i)
    const variableUV=k===8||k===11||k===43
-   const uvSet=variableUV||[6,7,12,13,15,18,21,22,23,29,31,33,39,41,42,44,46,47].includes(k)
+   const uvSet=variableUV||[6,7,12,13,15,18,20,21,22,23,29,31,33,39,41,42,44,46,47].includes(k)
    for(let j=0;j<3;j++){
      const v=Math.round(position.array[3*i+j]*13600)
      if(Math.abs(v)>32767)throw Error('Axis out of range '+name)

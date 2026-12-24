@@ -54,6 +54,7 @@ export class Touch{
   sample(v,dt){
     const [go,stop]=this.down||[]
     this.gas+=clamp((go&&!stop?1:0)-this.gas,-dt*9,dt*4);this.brake+=clamp((stop?1:0)-this.brake,-dt*9,dt*4.5)
+    if(this.gas>.02||this.brake>.02)v.analogPedals=true
     if(this.gas>.02)v.gas=Math.max(v.gas,this.gas)
     if(this.brake>.02)v.brake=Math.max(v.brake,this.brake)
     const k=this.on3||{};if(k.drift)v.handbrake=true;if(k.back)v.rewind=true

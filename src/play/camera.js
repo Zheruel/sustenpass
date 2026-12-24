@@ -17,7 +17,7 @@ export class Rig{
     this.stage=stage;this.road=road;this.p={}
     this.gap=new Spring(1.05,.82);this.dive=new Spring(1.75,.5);this.lean=new Spring(1.5,.8);this.rise=new Spring(3.4,.5)
     this.lens=new Spring(.8,1);this.head=new Spring(2.5,.48);this.side=new Spring(2.4,.62);this.nod=new Spring(2.9,.5)
-    this.gaze=new Spring(1.35,1);this.tip=new Spring(2.1,.7);this.swing=new Spring(1.15,.9);this.loft=new Spring(2.3,.85)
+    this.gaze=new Spring(1.35,1);this.tip=new Spring(2.1,.7);this.swing=new Spring(2.15,1);this.loft=new Spring(2.3,.85)
     this.pace=new Spring(1.3,1);this.bend=new Spring(1.7,.95);this.beat=0
     this.springs=[this.gap,this.dive,this.lean,this.rise,this.lens,this.head,this.side,this.nod,this.gaze,this.tip,this.swing,this.loft,this.bend]
     this.yaw=0;this.aim=0;this.x=1e9;this.z=0
@@ -50,7 +50,7 @@ export class Rig{
     const pull=clamp(c.ax+9.81*grade,-13,9.5)
     const push=this.lens.to(clamp(c.ax,-11,9),dt)
     cam.near=[.53,.205,.168][mode]
-    cam.fov=[48.5,56,55.5][mode]+speed*(mode===2?9:17)+clamp(push*.2,-1.6,1.8)+tall*10.2
+    cam.fov=[46.5,56,55.5][mode]+speed*(mode===0?14:mode===2?9:17)+clamp(push*.16,-1.3,1.5)+tall*10.2
     cam.updateProjectionMatrix()
     // The road comes through the wheels. Rough ground and speed add to it,
     // flow takes some away, and none of it depends on the clock.
@@ -70,13 +70,13 @@ export class Rig{
       // The tail comes round first and the picture after it: that is what
       // shows the car turning. A little slower the faster it goes.
       if(!wild){
-        this.yaw+=angle(c.yaw+swing-this.yaw)*(1-Math.exp(-dt*mix(7.5,5.6,speed)))
+        this.yaw+=angle(c.yaw+swing-this.yaw)*(1-Math.exp(-dt*mix(8.7,6.9,speed)))
         this.yaw=c.yaw+swing+clamp(angle(this.yaw-c.yaw-swing),-.36,.36)
       }
-      this.aim+=angle(c.yaw+c.slide*.35-this.aim)*(1-Math.exp(-dt*10.5))
-      const into=this.gaze.to(clamp(this.ahead(c,.62,5),-.75,.75)*(1-move),dt)
-      const back=this.gap.to(clamp(pull*.066,-.62,.58),dt)
-      const len=(5.5-.22*speed+back)*(1+tall*.35),high=c.hop||0,loft=this.loft.to(high<4?high*.74:high-1.04,dt)
+      this.aim+=angle(c.yaw+swing*.83-this.aim)*(1-Math.exp(-dt*12))
+      const into=this.gaze.to(clamp(this.ahead(c,.63,5),-.75,.75)*(1-move)*smooth(1,7,u)*(c.away?0:1),dt)
+      const back=this.gap.to(clamp(pull*.043,-.43,.39),dt)
+      const len=(5.53-.15*speed+back)*(1+tall*.35),high=c.hop||0,loft=this.loft.to(high<4?high*.74:high-1.04,dt)
       const yaw=rear?c.yaw+Math.PI:this.yaw+orbit
       const l=this.road.locate(c.x-len*Math.cos(yaw),c.z-len*Math.sin(yaw),c.s,this.p)
       const kind=l.lateral>0?l.right:l.left
@@ -85,15 +85,15 @@ export class Rig{
       const adjust=open?0:l.lateral-clamp(l.lateral,-l.width-free,l.width+free)
       const m=Math.min(4,Math.abs(adjust)*move)
       const heave=this.rise.to(c.bob,dt)
-      const y=c.y-high+loft+1.62-.24*speed+heave*1.25+clamp(tilt,-.986,l.tunnel?1:3.58)
+      const y=c.y-high+loft+1.65-.15*speed+heave*1.25+clamp(tilt,-.986,l.tunnel?1:3.58)
       const floor=open?Math.max(-1e3,world.height(c.x-len*Math.cos(yaw),c.z-len*Math.sin(yaw))):l.y
       const horizon=-len*(grade*Math.cos(orbit)+bank*Math.sin(orbit))
       cam.position.set(c.x-len*Math.cos(yaw)+l.sn*adjust,Math.max(floor+.722,y+horizon+Math.min(l.tunnel?.62:2.1,m*.49)),c.z-len*Math.sin(yaw)-l.c*adjust)
-      let aim=this.aim+this.bend.to(clamp(c.r*.12,-.1,.1),dt)+into*.28;const f=8*(1-move)
+      let aim=this.aim+this.bend.to(clamp(c.r*.10,-.1,.1),dt)+into*.31;const f=8*(1-move)
       // It looks past the car into the bend, never so far that the car leaves
       // the middle of the picture.
       if(!rear)aim=this.yaw+.27*Math.tanh(angle(aim-this.yaw)/.27)
-      const dive=this.dive.to(pull*.0026,dt)
+      const dive=this.dive.to(pull*.00185,dt)
       cam.lookAt(c.x+f*Math.cos(aim),c.y-Math.min(4,high)*.22+mix(.76,.829,move)+f*grade,c.z+f*Math.sin(aim))
       cam.rotateZ((this.lean.to(clamp(c.ay,-14,14)*.0019+(wild?0:c.roll*.15),dt)+.23*bank)*(1-move)+shakeX+knock*.6)
       cam.rotateX(dive*(1-move)+shakeY+knock)

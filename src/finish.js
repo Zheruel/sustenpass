@@ -1,9 +1,12 @@
 import * as T from 'three'
 import {wheelUniforms} from './coach/wheels.js'
+import {PDLS} from './coach/optics.js'
 import {common} from './graphics.js'
 import {legendMap} from './cabin/legends.js'
 import {vehicleLight} from './vehicle-light.js'
 import {cabinLight} from './cabin/light.js'
+import {mirrorRay} from './mirrorView.js'
+import {rainOnGlass} from './fx/windscreen.js'
 
 /** What a paint shop needs to know. Colours are light, not screen values. */
 const linear=hex=>{const c=new T.Color(hex);return new T.Vector3(c.r,c.g,c.b)}
@@ -13,12 +16,15 @@ export function pigment(hex,metal){
  const plain=most>.72&&vivid<.25||most<.03||p.x>.45&&p.z<.12
  return {paint:p,flake:metal??(plain?.06:vivid<.25?.8:.42)}
 }
-export const SHARK='#007ecb'
-export const skin=()=>{const {paint,flake}=pigment(SHARK,.3);return {paint:{value:paint},flake:{value:flake},rim:{value:new T.Vector3(.0205,.0212,.0232)},dirt:{value:0},discHeat:{value:new T.Vector2()},soot:{value:.25},pipeGlow:{value:new T.Vector2()},wingLoad:{value:new T.Vector2()}}}
+export const SHARK='#0089fa'
+export const skin=()=>{const {paint,flake}=pigment(SHARK,.055);return {paint:{value:paint},flake:{value:flake},rim:{value:new T.Vector3(.0205,.0212,.0232)},dirt:{value:0},discHeat:{value:new T.Vector2()},soot:{value:.25},pipeGlow:{value:new T.Vector2()},wingLoad:{value:new T.Vector2()}}}
 export function finish(stage){
  const uniforms={...stage.u,...wheelUniforms(),inkMap:{value:legendMap()},...skin(),dents:{value:0},rubs:{value:new T.Vector4()},dentA:{value:Array.from({length:10},()=>new T.Vector4())},dentB:{value:Array.from({length:10},()=>new T.Vector4())},braking:{value:0},glassFade:{value:1},cabLight:{value:1},...stage.reflections}
+ uniforms.backing={value:0}
+ uniforms.wiper=stage.optics.u.wiper
  const vertexShader=`
  uniform vec3 roadUp;
+ uniform vec2 wheelState;
  uniform vec2 wingLoad;
  attribute float kind;
  attribute vec2 ambient;
@@ -51,17 +57,21 @@ export function finish(stage){
    // The wing carries more than a hundred kilos at speed: it settles on its
    // struts and its ends hang and shiver a little.
    if(position.z>1.55&&position.y>1.085){float out_=position.x*position.x*2.;shape.y-=wingLoad.x*(.35+out_)*smoothstep(1.085,1.16,position.y);shape.y+=wingLoad.y*out_*sign(position.x+.001);}
-   vec4 p=modelMatrix*vec4(shape,1.);
+   // Project from car space. The world origin is kilometres away, so
+   // multiplying a rounded world position by the combined projection
+   // loses the millimetres between a lens, its backing and the paint.
+   vec4 local=vec4(shape,1.),p=modelMatrix*local;
+   vec4 eye=modelViewMatrix*local;
    // Static loaded radius and a continuous contact patch. The tread spins
    // through the deformation while the flat remains aligned with the road.
    if(abs(kind-21.)<.1||abs(kind-12.)<.1){
-     float height=abs(position.x)<.139&&length(position.yz)<.348?.329:.347;
-     // Both edges of the tread use the same axle's hub height.
-     if(kind<13.)height=length(position.yz)<.349?.329:.347;
+     float height=wheelState.y>.5?.329:.347;
      float heightToGround=dot(roadUp,mat3(modelMatrix)*position)+height+.003;
      float bulge=(1.-smoothstep(.0,.076,heightToGround))*smoothstep(.076,.124,abs(position.x));
-     p.xyz+=mat3(modelMatrix)*vec3(.004*sign(position.x)*bulge,0.,0.);
-     p.xyz+=roadUp*.5*(sqrt(heightToGround*heightToGround+.000012)-heightToGround);
+     vec3 offset=mat3(modelMatrix)*vec3(.004*sign(position.x)*bulge,0.,0.);
+     offset+=roadUp*.5*(sqrt(heightToGround*heightToGround+.000012)-heightToGround);
+     p.xyz+=offset;
+     eye.xyz+=mat3(viewMatrix)*offset;
    }
    vP=p.xyz;
    vN=mat3(modelMatrix)*bent;
@@ -69,39 +79,73 @@ export function finish(stage){
    vUV=uv;
    vLocal=position;
    vKind=kind;
-   vSurfaceView=(cameraPosition-p.xyz)*mat3(modelMatrix);
+   vSurfaceView=-eye.xyz*mat3(modelViewMatrix);
    vVisibility=ambient;
-   gl_Position=projectionMatrix*viewMatrix*p;
+   gl_Position=projectionMatrix*eye;
  }`
  const fragmentShader=common+`
+ ${rainOnGlass}
+ uniform float velocity;
  varying vec3 vC,vP,vN,vLocal;
  varying vec2 vUV,vVisibility;
  varying float vKind,vHurt;
  uniform vec4 rubs;
  varying vec3 vSurfaceView;
- uniform float braking,glassFade,cabLight,envMix,flake,dirt;
+ uniform float braking,backing,glassFade,cabLight,flake,dirt;
  uniform vec3 paint,rim;
  uniform vec2 discHeat,pipeGlow;
  uniform float soot;
  #ifdef FORGING_FADE
  uniform float weight;
  #endif
- uniform vec2 axleMotion;
+ uniform vec2 wheelState;
  uniform sampler2D frontSidewall,rearSidewall,hubMap,brakePrint;
  uniform samplerCube panorama;
- uniform sampler2D behind;
+ uniform mat4 modelMatrix;
+ uniform highp samplerCube probeDepth;
+ uniform vec3 probeOrigins[6];
+ uniform vec2 probeRange;
+ uniform sampler2D behind,nearMirror;
  uniform float hasRear;
  ${vehicleLight}
  ${cabinLight}
+ int probeFace(vec3 r){
+   vec3 a=abs(r);
+   if(a.x>=max(a.y,a.z))return r.x>0.?0:1;
+   if(a.y>=a.z)return r.y>0.?2:3;
+   return r.z>0.?4:5;
+ }
+ // Find the plane of a texel on the cube, then intersect that plane
+ // with the reflected ray from the actual panel. A second lookup
+ // refines sloping walls and rejects a different layer behind a branch.
+ float faceDepth(vec3 d){
+   float z=textureLod(probeDepth,d,0.).x;
+   return probeRange.x/max(.00001,1.-z*(1.-probeRange.x/probeRange.y));
+ }
+ vec3 panelRay(vec3 r,float gloss){
+   int face=probeFace(r),axis=face/2;
+   vec3 p=vP-probeOrigins[face];
+   float down=-dot(r,roadUp);
+   vec3 projected=r;
+   if(down>.06){
+     vec3 hit=p+r*max(.04,dot(vP-carPos,roadUp))/down;
+     projected=normalize(mix(r,normalize(hit),smoothstep(.062,.44,down)));
+   }
+   if(gloss>1.5||down>.43)return projected;
+   float d=faceDepth(r);
+   if(d>105.)return projected;
+   float signR=sign(r[axis]);
+   float t=(signR*d-p[axis])/r[axis];
+   vec3 first=normalize(p+r*max(.05,t));
+   float d2=faceDepth(first);
+   float agreement=1.-smoothstep(.12,.59,abs(d-d2)/max(.5,d));
+   float confidence=smoothstep(.23,1.87,t)*(1.-smoothstep(50.,105.,d))*(1.-smoothstep(.07,.43,down));
+   float refine=probeFace(first)==face?.87*agreement:0.;
+   vec3 next=normalize(p+r*max(.05,t+(d2-d)*refine/abs(r[axis])));
+   return normalize(mix(projected,next,confidence*(.20+.80*agreement)));
+ }
  vec3 refl(vec3 r,float gloss){
-   float az=atan(r.z,r.x);
-   float valley=sin(az*6.2+1.3)*.035+sin(az*13.)*.026+sin(az*1.9)*.089;
-   vec3 sk=skyColour(r);
-   vec3 lower=mix(vec3(.145,.158,.172),vec3(.31,.345,.33),smoothstep(-.31,-.04,r.y));
-   vec3 ground=mix(lower,vec3(.18,.22,.209),smoothstep(-.16,-.02,r.y));
-   float ridge=.078+valley;
-   vec3 upper=mix(ground,sk,smoothstep(ridge-.015,ridge+.031,r.y));
-   vec3 finalR=mix(upper,textureLod(panorama,r,gloss).rgb,envMix);
+   vec3 finalR=textureLod(panorama,panelRay(r,gloss),gloss).rgb;
    float flash=pow(max(0.,dot(r,sun)),126.);
    vec3 tunnel=finalR*.64;
    if(shade>.01&&r.y>.03){
@@ -114,12 +158,65 @@ export function finish(stage){
    }
    return mix(finalR+vec3(.35,.29,.21)*flash,tunnel,shade);
  }
+ // The roof camera must omit the car. Trace the two shapes that project
+ // over the glass and clear coat in the local reference frame instead.
+ vec3 closeReflection(vec3 env,vec3 r,float fill){
+   vec3 d=r*mat3(modelMatrix);
+   float side=sign(vLocal.x);
+   if(abs(vLocal.x)>.52&&vLocal.z<.87){
+     // Taper of the mirror housing towards its nose.
+     vec3 o=vec3(abs(vLocal.x),vLocal.yz)-vec3(.906,.905,-.397);
+     vec3 axis=vec3(.097,.066,.132),dir=vec3(side*d.x,d.yz);
+     o.x-=.206*o.z;dir.x-=.206*dir.z;
+     o/=axis;dir=normalize(dir/axis);
+     float t=-dot(o,dir);
+     vec3 nearest=o+dir*t;
+     float h=1.-dot(nearest,nearest);
+     if(t>0.&&h>-.12&&dot(o,o)>1.55){
+       vec3 hit=nearest-dir*sqrt(max(h,0.));
+       vec3 cap=sqrt(paint)*(.41+.23*max(hit.y,0.));
+       vec3 mirror=mix(vec3(.066,.073,.085),cap,smoothstep(-.04,.09,hit.y));
+       mirror=mix(mirror,.39*env,smoothstep(.70,.77,hit.z));
+       env=mix(env,mirror*fill,smoothstep(-.12,.08,h));
+     }
+   }
+   if(vLocal.z>.43&&vLocal.y<1.035&&d.y>.084){
+     // Inverted aerofoil, with the same sweep and incidence as wing.js.
+     float t=(1.07-vLocal.y+.106*(vLocal.z-1.83))/max(.05,d.y-.106*d.z);
+     vec3 hit=vLocal+t*d;
+     float span=abs(hit.x)/.7;
+     float chord=hit.z+.112*span*span;
+     float band=max(abs(chord-1.971)-.141,abs(hit.x)-.699);
+     float edge=1.-smoothstep(-.006,.007,band);
+     vec3 blade=mix(vec3(.085,.096,.117),.53*sqrt(paint),smoothstep(.113,.14,abs(chord-1.973)));
+     env=mix(env,blade*fill,edge);
+   }
+   return env;
+ }
  void main(){
    vec3 v=normalize(cameraPosition-vP);
    vec3 n=normalize(vN);
    if(vHurt>.02)n=normalize(n+.45*min(1.,vHurt*1.5)*(normalize(cross(dFdx(vP),dFdy(vP)))*sign(dot(cross(dFdx(vP),dFdy(vP)),n))-n));
    int k0=int(vKind+.5);
-   if(rain>.05&&shade<.7&&(k0==1||k0==5||k0==18||k0==41||k0==2||k0==45)){
+   float water=0.;
+   if(k0==5&&glassFade>.1&&wiper.z>.01){
+     // Counterpart of the view through the screen. The front pane is
+     // wound inwards, so turn its normal out before bending the reflection.
+     bool flank=abs(dot(n,roadUp))<.55;
+     bool front=!flank&&vLocal.z<-.2;
+     vec2 p=flank?vLocal.zy:front?glassPoint(vLocal).xy:vLocal.xz;
+     float fine=1.-smoothstep(.0022,.010,length(fwidth(p)));
+     float age=front?sinceSweep(p):2.;
+     float speed=smoothstep(30.,68.,velocity);
+     vec2 flow=flank?vec2(.53*speed,-.65):vec2(.19*p.x,.85*speed-.32);
+     vec3 big=beads(p,age,flank?78.:55.,.58,flow);
+     vec3 mist_=beads(p+1.293,age,flank?158.:119.,1.04,flow*.39);
+     vec3 drop=big.z>mist_.z?big:mist_;
+     water=drop.z*fine*wiper.z;
+     vec3 tilt=flank?vec3(0.,drop.y,drop.x):vec3(drop.x,slope*drop.y);
+     if(dot(v,n)<0.)n=-n;
+     n=normalize(n+mat3(modelMatrix)*tilt*.66*water);
+   }else if(rain>.05&&shade<.7&&(k0==1||k0==18||k0==41||k0==2||k0==45)){
      // Beads of water, larger ones that slide off, none where it is sheltered.
      vec3 an=abs(vN)/max(.001,abs(vN.x)+abs(vN.y)+abs(vN.z));vec2 bq=vLocal.xz;float up_=abs(vN.y);if(up_<.55)bq=abs(dot(vN,vec3(carFront.x,0.,carFront.z)))>.6?vLocal.xy:vLocal.zy;
      vec2 lean=vec2(0.);float fine=1./(1.+18.*s2(fwidth(bq.x*120.)+fwidth(bq.y*120.)));
@@ -149,9 +246,8 @@ export function finish(stage){
    float lampsOn=max(shade,nightfall);
    int k=int(vKind+.5);
    vec3 base=vC;
-   vec3 env=refl(r,k==1?1.28:k==5||k==18?.17:k==3?3.5:k==14?3.2:k==4?.47:k==2?2.36:1.26);
+   vec3 env=k==1?vec3(0.):refl(r,k==11?.04:k==5||k==18||k==41?.17:k==3?3.5:k==14?3.2:k==4?.47:k==2?2.36:k==42?3.4:1.26);
    if(k!=5&&k!=11&&k!=18&&k!=41&&k!=42)env*=.093+.416*contact+.491*airy;
-   vec3 envReflect=env*env*1.29;
    float up=.5+.5*n.y;
    float ao=bodyAO*(.89+.11*up)*shadow;
    vec3 tint=mix(vec3(.95,.97,1.),vec3(.437,.396,.365)+vec3(1.56,1.08,.64)*pool(chainage,travelSide),shade);
@@ -169,15 +265,20 @@ export function finish(stage){
      vec3 P=accent?base*base:paint;
      // The body stands in the light of the road under it. Open sky from
      // above, asphalt and verge from below, less of both beside a wall.
-     float skyOpen=smoothstep(.04,.54,dot(textureLod(panorama,normalize(n+vec3(0,.35,0)),6.).rgb,vec3(.26,.64,.1)));
-     float panelFill=mix(pow(fill,1.34),1.,(.21*sat(n.y)+.076*skyOpen)*(1.-shade));
+     vec3 surround=textureLod(panorama,normalize(n+vec3(0,.35,0)),6.72).rgb;
+     float skyOpen=smoothstep(.04,.67,dot(surround,vec3(.26,.64,.1)));
+     float panelFill=mix(pow(fill,1.16),1.,(.24*sat(n.y)+.14*skyOpen)*(1.-shade));
      vec3 around=skyTone(n.y)*(.62+.5*up)*panelFill;
      around+=(vec3(.17,.16,.13)*sunTint*fill+vec3(.05,.06,.07)*skyTint)*(1.-up)*(1.-shade);
      // The eye takes most of the warmth out of what it knows to be white.
-     vec3 key=sunTone();float warmth=sat((key.r/max(key.b,.01)-1.12)*1.6)*(1.-nightfall);float keyLum=dot(key,vec3(.3,.6,.1));key=mix(key,vec3(keyLum),.80);
-     vec3 skyE=around*around*tint*tint*ao;
-     // The eye balances to the light it stands in, the paint keeps its own blue.
-     skyE=mix(skyE,vec3(dot(skyE,vec3(.25,.6,.15))),.45);
+     vec3 key=sunTone();float warmth=sat((key.r/max(key.b,.01)-1.12)*1.6)*(1.-nightfall);float keyLum=dot(key,vec3(.3,.6,.1));key=mix(key,vec3(keyLum),.44);
+     vec3 skyE=around*around*tint*tint*ao*ao*(.56+.44*skyOpen);
+     // Broad indirect light from the actual walls, trees and ground.
+     // Keep the integrated skylight in the valleys where the probe is dark.
+     vec3 bounce=surround*surround;
+     bounce*=.72/(.46+dot(bounce,vec3(.26,.64,.10)));
+     skyE=mix(skyE,(skyE*.66+.32*bounce*tint*tint*ao*ao),(.65+.25*up)*(1.-shade));
+     skyE=mix(skyE,vec3(dot(skyE,vec3(.25,.6,.15))),.37);
      vec3 sunE=key*key*direct*facing;
      // Orange peel: a breath of unevenness in the last coat, seen only close.
      vec2 pq=vec2(vLocal.x*.8+vLocal.z,vLocal.y*1.1+vLocal.x*.6-vLocal.z*.3)*620.;
@@ -203,17 +304,17 @@ export function finish(stage){
      vec3 tone=pow(P+.0006,vec3(.86));
      // Pigment under lacquer: light goes in and comes out through the coat,
      // so the edge towards the horizon turns deeper, not paler.
-     float depth=mix(.70,1.,pow(cv,.6));
+     float depth=mix(.57,1.,pow(cv,.74));
      // The flakes mirror broadly: what faces the road is deeper than what
      // faces the sky, with the horizon between them, and the sill deepest.
      float skyline=smoothstep(-.10,.09,r.y+.035*(soft.g-.5));
      float upright=1.-smoothstep(.45,.85,abs(n.y));
-     depth*=mix(1.,mix(.60,1.,skyline)*mix(.70,1.,smoothstep(.16,.66,vLocal.y)),upright*(1.-.5*nightfall));
-     vec3 light2=skyE*1.15+sunE*.80;
+     depth*=mix(1.,mix(.74,1.,skyline)*mix(.55,1.,smoothstep(.15,.73,vLocal.y)),upright*(1.-.5*nightfall));
+     vec3 light2=skyE*1.03+sunE*1.06;
      // Film turns bright blue to milk. The pigment stays on the part of its
      // curve that keeps the colour, whatever the eye has opened to.
      float eye=mix(1.,exposure,.61),lum=dot(light2,vec3(.3,.6,.1))*eye*eye;
-     light2/=(1.+.10*lum)*sqrt(1.+s2(lum/mix(.375,.325,warmth)));
+     light2/=(1.+.86*lum)*sqrt(1.+s2(lum/mix(2.5,2.1,warmth)));
      metal/=1.+.9*dot(metal,vec3(.3,.6,.1))*eye*eye;
      // Film gives up colour in warm light; the eye does not, for a paint it knows.
      P=mix(P,P*P/max(max(P.r,P.g),max(P.b,.02)),.27*warmth);
@@ -223,19 +324,33 @@ export function finish(stage){
      float yolk=sat((min(P.r,P.g)-P.b)*2.2)*(1.-sat(1.1*dot(light2,vec3(.3,.6,.1))));
      body*=mix(vec3(1.),vec3(1.62,1.16,.9),yolk);
      // Clear coat. A sharp mirror that grows towards grazing angles.
-     float coat=.033+.90*pow(1.-cv,5.);
-     vec3 mirrored=refl(normalize(r+peel*.0032*peelSeen),.6);mirrored*=mirrored;
+     float coat=.044+.949*pow(1.-cv,4.83);
+     // Long-wave variations in the clear layer distort a reflected
+     // window frame slightly without adding noise to the diffuse paint.
+     vec2 wav=vec2(vLocal.z+.63*vLocal.x,vLocal.y-.26*vLocal.x)*57.;
+     vec3 ripple=vec3(sin(wav.x+.47*sin(wav.y)),sin(wav.y+sin(wav.x*.739)),cos(wav.x*.64-wav.y*.71));
+     float close=1./(1.+dot(fwidth(wav),fwidth(wav)));
+     vec3 reflected=normalize(r+peel*.0023*peelSeen+.00105*ripple*close);
+     vec3 mirrored=closeReflection(refl(reflected,.39),reflected,fill);
+     mirrored*=mirrored;
      float roadFacing=1.-smoothstep(-.36,.10,r.y);
      mirrored*=mix(1.,(.16+.64*fill)*(1.-.55*nightfall),.9*roadFacing)*(.16+.84*sqrt(contact)*(.45+.55*airy));
      // At dusk the road in the car's own beams is by far the brightest thing
      // in the mirror. Only a sheen of it may stay on the doors.
      mirrored/=1.+nightfall*(1.-smoothstep(.02,.16,r.y))*38.*dot(mirrored,vec3(.3,.6,.1));
      // Compress the brightest snow and cloud, or they bleach the colour.
-     mirrored/=1.+.18*mirrored;
+     float lumR=dot(mirrored,vec3(.3,.6,.1));
+     mirrored*=.86+.47*smoothstep(.045,.72,lumR);
+     mirrored/=1.+.062*mirrored;
      // Seen straight on the coat is clear: a low sun's haze must not fog it.
-     mirrored*=mix(1.,1./(1.+1.8*dot(mirrored,vec3(.3,.6,.1))),smoothstep(.25,.8,cv));
+     mirrored*=mix(1.08,1.31/(1.+.32*dot(mirrored,vec3(.3,.6,.1))),smoothstep(.35,.91,cv));
      vec3 radiance=body*(1.-coat)+mirrored*coat;
-     radiance+=key*key*direct*(pow(sunR,2600.)*14.+pow(sunR,420.)*.42+pow(sunR,40.)*.018);
+     // Two microfacet lobes. The top layer carries a sharp sun disk,
+     // the base coat a much wider, weaker highlight around it.
+     float halfSun=sat(dot(n,normalize(sun+v)));
+     float delta=1.-halfSun*halfSun;
+     float sparkle=18.*s2(.00017/(delta+.00017))+.58*s2(.0024/(delta+.0024));
+     radiance+=key*key*direct*sqrt(facing)*(sparkle+.009*pow(sunR,31.));
      col=sqrt(radiance);
      vec2 sill=vLocal.zy+vec2(.33,-.43)*abs(vLocal.x);
      float spray=max(1.-smoothstep(.15,.359,vLocal.y),smoothstep(.31,.44,vLocal.z+1.296)*(1.-smoothstep(.46,.79,vLocal.z+1.296))*(1.-smoothstep(.19,.62,vLocal.y)));
@@ -256,26 +371,87 @@ export function finish(stage){
    }else if(k==44){
      // Clear optics over bright reflectors: fine flutes, deep shade between.
      float rib=.5+.5*cos(vUV.x*620.),fw=1./(1.+60.*s2(fwidth(vUV.x)*620./6.2832));
-     float edge=smoothstep(.5,.36,abs(vUV.y-.5)),centre=1.-smoothstep(.04,.30,abs(vUV.y-.42));
+     float edge=1.-smoothstep(.36,.5,abs(vUV.y-.5)),centre=1.-smoothstep(.04,.30,abs(vUV.y-.42));
      col=base*(light*(.34+.30*edge)+env*(.42+.28*rib*fw)+.18*centre*light)+keyTint*direct*pow(sunR,24.)*.4;
-     col*=.62+.38*edge;
+     // Smoked prism cavities behind the clear outer cover.
+     float flute=.5+.5*cos(vUV.x*294.);
+     float web=(flute-.5)*(vLocal.z>1.5?.104:.071)/(1.+s2(fwidth(vUV.x)*38.));
+     if(vLocal.z< -1.97){
+       float prism=smoothstep(.03,.118,vUV.x);
+       col*=.59+.33*prism+.11*cos(vUV.y*PI*4.);
+     }
+     col*=vec3(.77,.80,.85)*(.36+.64*edge+web);
+     col+=env*(.047+.15*f)+.065*centre*edge;
+     if(vLocal.z>1.5){
+       float turn=smoothstep(.62,.95,vUV.x);
+       float cell=.5+.5*cos(6.2832*(vUV.x*59.+vUV.y*.32));
+       col*=.92+turn*(.08-.31*cell/(1.+s2(fwidth(vUV.x)*96.)));
+       if(vUV.x<.069&&vLocal.y>.72){
+         float lens=smoothstep(.004,.012,vUV.x)*(1.-smoothstep(.059,.068,vUV.x))*edge;
+         col+=vec3(1.38,1.42,1.41)*backing*lens*(.94+.14*rib*fw);
+       }
+     }
    }else if(k==45){
      // Grained black plastic. Nearly no mirror, a broad sheen at the edge.
      vec2 g=vLocal.xy*900.+vLocal.z*vec2(710.,530.);vec2 dd=fwidth(g);
      float grain=(noise(floor(g))-.5)/(1.+2.*dot(dd,dd));
      vec3 soft=textureLod(panorama,normalize(mix(r,n,.35)),5.).rgb;
-     col=base*light*(1.+.10*grain)+soft*(.045+.40*f)*(.25+.75*sqrt(contact))*(.35+.65*airy)*mix(.5,1.,fill)+keyTint*direct*pow(sunR,9.)*.035;
+     vec3 bounce=mix(light,vec3(dot(light,vec3(.3,.6,.1))),.60);
+     col=base*bounce*(1.+.10*grain)+soft*(.056+.40*f)*(.25+.75*sqrt(contact))*(.35+.65*airy)*mix(.5,1.,fill)+keyTint*direct*pow(sunR,9.)*.035;
+     if(vLocal.z< -1.85&&vLocal.y>.13){
+       float apron=smoothstep(.13,.21,vLocal.y)*(1.-smoothstep(-2.01,-1.85,vLocal.z));
+       float reveal=smoothstep(.026,.38,contact)*(.37+.63*airy)*apron;
+       // The radiator recess faces into its own matte black surround.
+       // Limit the sky it sees across the lip and down the return.
+       float cavity=1.-smoothstep(.085,.126,base.r);
+       vec3 liner=base*bounce+skyLight(vec3(.037,.038,.041))*(.32+.68*airy)*fill;
+       col=mix(col,liner,apron*(.19+.81*cavity));
+       col+=vec3(.046,.048,.052)*reveal*(.35+.65*up)*skyLight(vec3(1.))*fill*(1.-cavity);
+     }
      // Light that the road throws under the tail: fins and rivets stay legible.
-     float below=(1.-smoothstep(.27,.38,vLocal.y))*smoothstep(1.5,1.9,vLocal.z)*fill;
-     col=sqrt(col*col+below*s2(.75+.25*abs(n.x))*base*base*skyLight(vec3(.80,.82,.84))*skyLight(vec3(.80,.82,.84))*(.55+.45*sat(n.z))*.55);
+     float tail=smoothstep(1.5,1.9,vLocal.z);
+     float below=(1.-smoothstep(.27,.38,vLocal.y))*tail*fill;
+     float rimlight=pow(1.-cv,1.8);
+     vec3 under=skyLight(vec3(.81,.83,.85));
+     col=sqrt(col*col+below*base*base*under*under*(.11+.30*up+.32*rimlight)*(.22+.78*sqrt(contact)));
+     // Grazing light picks out the returned edge above the shadow gap.
+     col+=tail*skyLight(vec3(.096,.099,.105))*smoothstep(.23,.36,vLocal.y)
+       *smoothstep(.45,.99,n.y)*mix(.19,1.,fill)*airy;
+     if(vLocal.y>.86&&vLocal.z>1.52&&vLocal.z<1.90){
+       float dist=max(.0,abs(vLocal.x)-.185);
+       float halo=exp(-1340.*s2(dist)-600.*s2(vLocal.z-1.693)-470.*s2(vLocal.y-.955));
+       col+=vec3(.232,.003,.008)*brake*halo;
+     }
+     if(wheelState.x>1.8&&abs(vLocal.x)<.05){
+       // The bright spring seats lie on the rotating bell. Integrate their
+       // circular sections over the same shutter interval as the spokes.
+       float boltRadius=wheelState.y>.5?.119:.121;
+       float dy=abs(length(vLocal.yz)-boltRadius);
+       if(dy<.01045){
+         float arc=sqrt(max(0.,.01045*.01045-dy*dy))/boltRadius;
+         float phase=abs(mod(atan(vLocal.z,vLocal.y)+PI*.1,PI*.2)-PI*.1);
+         float w=wheelState.x/(wheelState.y>.5?.336:.351)/mix(332.,122.,smoothstep(5.,26.,wheelState.x))*.83;
+         float mask=smoothstep(-w,w,phase+arc)-smoothstep(-w,w,phase-arc);
+         mask=mix(mask,arc*10./PI,smoothstep(.15,.38,w));
+         col=mix(col,vec3(.74,.725,.68)*(.59*light+.19*env+.12),mask*smoothstep(1.8,5.55,wheelState.x));
+       }
+     }
    }else if(k==46){
      // Brushed steel. Straw and a breath of blue where the gas comes out,
      // soot that creeps over the lip in the course of a drive.
      float brush=noise(vec2(floor(vUV.y*1700.),floor(vUV.x*40.)))-.5;
      float hot=smoothstep(.30,.0,vUV.y);
      vec3 heat=mix(vec3(1.),mix(vec3(.80,.86,1.03),vec3(1.05,.93,.76),smoothstep(.10,.03,vUV.y)),.75*hot);
-     vec3 pale=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.45);
+     vec3 pale=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.55);
      col=base*heat*(pale*(1.15+.5*f+.14*brush)+light*.32)+base*keyTint*direct*(pow(sunR,22.)*.8+pow(sunR,160.)*1.2);
+     // The rolled, polished lip sees the road even when shaded by
+     // the bumper. The deeper wall stays black.
+     float lip=1.-smoothstep(.006,.039,vUV.y);
+     float horizon=exp(-19.*s2(r.y+.15))+.38*exp(-22.*s2(r.y-.6));
+     float occluded=smoothstep(.259,.315,vLocal.y);
+     vec3 reflectance=textureLod(panorama,r,1.62).rgb;
+     col+=base*heat*(.069+.18*up+.34*horizon)*skyLight(vec3(.86,.90,.96))*lip;
+     col+=base*reflectance*mix(.59,1.29,lip)*(.97-.72*occluded)*fill;
      float dirt_=soot*smoothstep(.10,.012,vUV.y)*(.55+.9*fb(vec2(vUV.x*26.,vUV.y*300.)));
      col=mix(col,vec3(.055,.050,.046)*(.4+light),sat(dirt_));
      col+=vec3(1.,.36,.08)*pipeGlow.x*smoothstep(.05,.015,vUV.y)*.12;
@@ -286,7 +462,7 @@ export function finish(stage){
      col=base*light*exp(-in_*7.)*(1.-.45*soot)*(.8+.4*fb(vUV*vec2(30.,60.)))+env*.10*exp(-in_*14.)*(1.-.6*soot);
      float flick=.85+.3*noise(vec2(floor(t*47.),2.));
      // Burning gas far inside: torn, never centred, no two pipes alike.
-     vec2 axis=vec2(abs(vLocal.x)-.061,vLocal.y-.253+.035*(2.157-vLocal.z));
+     vec2 axis=vec2(abs(vLocal.x)-.062,vLocal.y-.257+.035*(2.176-vLocal.z));
      float beat=floor(t*47.),pipe=vLocal.x>0.?7.3:0.;
      vec2 off=(vec2(noise(vec2(beat,pipe)),noise(vec2(beat+.5,pipe+3.)))-.5)*.030;
      float tear=smoothstep(.25,.75,fb(axis*85.+vec2(beat*3.7,pipe)));
@@ -296,7 +472,7 @@ export function finish(stage){
      col+=vec3(.30,.03,.003)*exp(-dot(axis,axis)*2600.)*pipeGlow.y*smoothstep(.2,.66,in_);
    }else if(k==2||k==10){
      if(k==10){
-       vec2 q=vLocal.xz*235.+vLocal.y*vec2(236.,167.);
+       vec2 q=(vLocal.zy+vLocal.x*vec2(.73,.46))*235.;
        vec2 size=fwidth(q);
        // Two over, two under: the diagonal that everyone knows.
        float weave=step(2.,mod(floor(q.x)+floor(q.y),4.))-.5;
@@ -332,79 +508,109 @@ export function finish(stage){
        col+=vec3(.032,.035,.041)*(.51+felt)*(.42+.58*airy);
      }
      if(k==21){
-        bool front=abs(vLocal.x)<.135;
+        bool front=wheelState.y>.5;
         float mould=front?texture2D(frontSidewall,vUV).r:texture2D(rearSidewall,vUV).r;
-        vec2 stepUV=vec2(.00033,.007);
+        vec2 stepUV=vec2(.00031,.0066);
         float reliefDepth=front?texture2D(frontSidewall,vUV-stepUV).r:texture2D(rearSidewall,vUV-stepUV).r;
-        float speed=abs(front?axleMotion.x:axleMotion.y);
-        float crisp=1.-smoothstep(.75,17.,speed);
+        float speed=wheelState.x;
+        float crisp=1.-smoothstep(.75,12.5,speed);
         float radius=length(vLocal.yz);
         float shoulder=smoothstep(.004,.027,(front?.34325:.36120)-radius);
         float ribs=sin(6.283185*(vUV.x*109.+vUV.y*.94));
         col*=1.-(1.-shoulder)*crisp*(.071+.12*smoothstep(.62,.95,ribs));
-        col*=.608+.84*mix(.434,mould,crisp);
-        col+=crisp*(vec3(.113,.12,.128)*max(mould-reliefDepth,0.)+.046*max(0.,mould-.49));
+        col*=.631+.831*mix(.434,mould,crisp);
+        col+=crisp*(vec3(.128,.134,.139)*max(mould-reliefDepth,0.)+.039*max(0.,mould-.49));
+        col*=1.-crisp*.56*max(reliefDepth-mould,0.);
      }else if(k==12){
-        float rubber=1.-smoothstep(.75,.99,abs(dot(n,v)));
-        float tread=abs(fract(vUV.x*47.+1.06*vUV.y+.155*sin(vUV.y*12.))-.5);
-        float taper=smoothstep(.04,.19,abs(vUV.y-.51));
-        float r=length(vLocal.yz);
-        float outer=r<.349?.34325:.36120;
-        float depth=smoothstep(-.0056,-.0012,r-outer);
-        col*=mix(.48,.97,depth)*(.71+.29*smoothstep(.018,.056,tread+.051*(1.-taper)));
+        // Variable-pitch shoulder slots stop short of the three drainage
+        // grooves. The inner land carries more, narrower cuts. The central
+        // sipes meet the channels at an angle and taper to a point.
+        float x=vUV.y,q=vUV.x*2.*PI;
+        float outer=step(.612,x),centre=step(.238,x)-outer;
+        float edge=mix((.187-x)/.18,(x-.776)/.218,outer);
+        float lane=(x-.238)/.187,dx=fract(lane);
+        float toe=max(1.-dx*2.7,(dx-.58)*2.38);
+        float reach=sat(mix(edge,toe,centre));
+        float count=mix(mix(78.,54.,outer),82.,centre);
+        float phase=vUV.x*count+.11*sin(q*9.)+.078*sin(q*5.);
+        phase+=mix((2.*outer-1.)*.3*reach,(dx-.5)*.84+step(.42,x)*.58,centre);
+        float width=mix(mix(.063,.053,outer),.042,centre)*sqrt(reach);
+        float mark=fract(phase+.5)-.5;
+        float blur=min(.5,.008+count*fwidth(vUV.x)*.46+wheelState.x*.032);
+        float cuts=(1.-smoothstep(width-blur,width+blur,abs(mark)))*smoothstep(.0,.08,reach);
+        cuts=mix(cuts,2.*width,smoothstep(.145,.5,blur));
+        float lip=(1.-smoothstep(0.,blur+.017,abs(mark+width)))*reach*(1.-smoothstep(.018,.19,blur));
+        float depth=length(vLocal.yz)-(wheelState.y>.5?.34325:.36120);
+        float land=smoothstep(.17,.24,x)*(1.-smoothstep(.61,.68,x));
+        float bed=(1.-smoothstep(-.0058,-.002,depth))*land;
+        float worn=.059*fb(vLocal.yz*121.+vec2(352.,94.)*vLocal.x)*(1.-smoothstep(.1,6.,wheelState.x));
+        if(x>.001)col*=mix(1.,.29,bed)*(1.02-.832*cuts+.28*lip+worn);
      }
    }else if(k==22){
      float q=texture2D(hubMap,vUV).r;
-     q=mix(q,.074,smoothstep(1.37,18.,abs(axleMotion.x)));
+     q=mix(q,.074,smoothstep(1.37,18.,wheelState.x));
      col=mix(base*(.29+light*.37)+env*.096,vec3(.77,.78,.79),q);
    }else if(k==23){
      float q=texture2D(brakePrint,vUV).r;
      if(q<.18)discard;
-     col=mix(base*.74,vec3(.058,.059,.067),q);
+     if(base.r>.5)col=mix(vec3(.085),vec3(.78,.765,.718)*(.52+light),q);
+     else col=mix(base*.74,vec3(.058,.059,.067),q);
    }else if(k==4||k==14||k==13){
      if(k==14&&base.r<.21&&base.r>.13&&base.b-base.r<.06)base=sqrt(rim);
      // The fine line around the rim follows the paint.
      bool line_=k==14&&base.b>.83&&base.r<.06;
      if(line_)base=sqrt(paint)*1.2;
      // Satin black shows the brightness of the sky, hardly its blue.
-     if(k==14)env=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.35);
+     if(k==14)env=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.35)*1.24;
      vec3 metal=env*(.6+.42*f)+light*.45;
      col=base*metal+keyTint*direct*(pow(sunR,k==4?73.:28.)*.33+.45*shine);
      if(k==14){
-       // The ventilated rotor's fasteners blend into a silver track during
-       // the same exposure as the spokes, visible behind the hub.
-       float wheel=step(abs(vLocal.x),.053)*step(length(vLocal.yz),.122)*step(.034,abs(vLocal.x));
-       if(wheel>.5&&length(vLocal.yz)>.081){
-          float radius=length(vLocal.yz);
-          float bolts=abs(radius-(abs(vLocal.x)<.044?.106:.095));
-          float smear=1.-smoothstep(.0041,.011,bolts);
-          col+=vec3(.132,.137,.151)*smear*smoothstep(1.,5.,abs(axleMotion.x));
-       }
        col+=env*.075+base*.107+keyTint*pow(sunR,29.)*.154*direct;
+       // The bevels of the forged spokes carry a thin line of reflected sky.
+       if(abs(vLocal.x)<.17&&length(vLocal.yz)<.29&&!line_){
+         float edge=pow(1.-cv,2.4);
+         col+=env*(.045+.21*edge)*airy+(.13+.12*up)*base*skyLight(vec3(.71,.74,.8));
+       }
        
      }
      if(k==13){
-        // Carbon ceramic: short bundles of fibre lie flat in a grey matrix.
-        // Some take the light, some do not, and it never mirrors anything.
-        float radius=length(vLocal.yz),speed=abs(abs(vLocal.x)<.0415?axleMotion.x:axleMotion.y);
+        // PCCB friction ring. Fibre bundles and fine, irregular boundaries
+        // in the ceramic layer rotate with the disc and integrate at speed.
+        float radius=length(vLocal.yz),speed=wheelState.x;
         float still=1.-smoothstep(.6,4.,speed);
-        float near=1./(1.+.8*dot(fwidth(vLocal.yz*400.),fwidth(vLocal.yz*400.)));
-        float bundle=.5,strand=.5,craze=0.,worn=.5;
-        if(near>.02){
-          if(still>.01){
-            float a=6.*fb(vLocal.yz*70.);vec2 g=vLocal.yz*mat2(cos(a),-sin(a),sin(a),cos(a));
-            bundle=fb(vLocal.yz*190.+7.);strand=fb(g*vec2(2300.,260.));craze=smoothstep(.70,.82,fb(g*vec2(1100.,120.)+31.));
+        vec2 st=vLocal.yz;
+        float pixel=max(length(dFdx(st)),length(dFdy(st)));
+        float detail=still*(1.-smoothstep(.0008,.003,pixel));
+        float patchiness=fb(st*54.)-.5;
+        float grain=0.;
+        if(detail>.001){
+          float a=6.*fb(st*92.);
+          vec2 fibre=st*mat2(cos(a),-sin(a),sin(a),cos(a));
+          grain=.24*(fb(st*240.+7.)-.5)+.47*(fb(fibre*vec2(1800.,260.))-.5);
+          vec2 cell=st*182.+.26*vec2(fb(st*509.),fb(st*443.+16.));
+          vec2 nearest=vec2(5.);
+          for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+            vec2 k=vec2(float(i),float(j)),id=floor(cell)+k;
+            vec2 delta=k+.12+.76*vec2(noise(id),noise(id+65.))-fract(cell);
+            float ds=dot(delta,delta);
+            nearest=vec2(min(ds,nearest.x),min(nearest.y,max(ds,nearest.x)));
           }
-          worn=.5+.5*sin(radius*1900.+3.*fb(vLocal.yz*30.));
+          float seam=1.-smoothstep(0.,.062+pixel*108.,nearest.y-nearest.x);
+          grain-=seam*(.32-.16*smoothstep(.0001,.001,pixel));
         }
-        base*=1.+near*still*(.16*(bundle-.5)+.52*(strand-.5)+.12*craze)+.05*(worn-.5)*(1.-.5*still);
-        vec3 pale=vec3(dot(env,vec3(.3,.6,.1)));
-        col=base*(light*1.12+.07*pale)+base*keyTint*direct*pow(sunR,12.)*.35+pale*f*.06;
-        // Rows of holes run together to faint rings at speed.
-        float rings=.5+.5*cos((radius-.155)*2.*PI/.0098);
-        col*=1.-.10*(1.-still)*rings*step(.142,radius);
-        float hot=abs(vLocal.x)<.0415?discHeat.x:discHeat.y;
-        hot*=hot*smoothstep(.139,.165,radius)*(.8+.2*worn);
+        float bed=fb(vec2(radius*281.,5.))-.5;
+        float texture_=1.+.71*detail*grain+.136*patchiness*still+.089*bed;
+        vec3 neutral=vec3(dot(light,vec3(.27,.58,.15)));
+        vec3 soft=textureLod(panorama,r,4.7).rgb;
+        float reflection=dot(soft,vec3(.29,.55,.16));
+        col=base*texture_*(mix(light,neutral,.64)*1.06+.056+.17*reflection*fill);
+        col+=vec3(.13,.116,.103)*pow(sunR,19.)*direct+base*reflection*f*.31;
+        // Projected area of the rotating bores across the friction tracks.
+        float drilled=smoothstep(.139,.15,radius)*(1.-smoothstep(.176,.196,radius+(1.-wheelState.y)*.01));
+        col*=1.-.04*(1.-still)*drilled;
+        col*=1.-.94*smoothstep(0.,.26,vUV.x)*(1.-smoothstep(1.8,4.2,speed));
+        float hot=wheelState.y>.5?discHeat.x:discHeat.y;
+        hot*=hot*smoothstep(.139,.165,radius)*(.9+.2*bed);
         col+=(vec3(1.35,.20,.015)*hot+vec3(.9,.62,.2)*hot*hot*hot)*(.55+.6*smoothstep(.14,.18,radius));
      }
    }else if(k==41){
@@ -412,25 +618,41 @@ export function finish(stage){
      // perimeter bond. Internal scatter follows the view ray through the
      // four actual projectors. The main beam comes on under cover.
      vec3 eye=normalize(vSurfaceView);
-     vec2 st=vLocal.xy-vec2(sign(vLocal.x)*.705,.674);
-     vec2 rays=st+eye.xy*(vLocal.z+1.709)/max(.10,-eye.z);
-     float dist=length(abs(rays)-vec2(.046,.039));
-     float core=length(st+eye.xy*(vLocal.z+1.725)/max(.1,-eye.z));
-     float flare=(.047*exp(-2510.*dist*dist)+.58*exp(-1587.*dist*dist))*(.14+.86*pow(sat(-eye.z),5.));
+     vec2 st=vLocal.xy-vec2(sign(vLocal.x)*${PDLS.x/1000},${PDLS.y/1000});
+     vec2 slope=eye.xy/max(.10,-eye.z);
+     vec2 top=st+slope*(vLocal.z+${-PDLS.top/1000});
+     vec2 lower=st+slope*(vLocal.z+${-PDLS.lower/1000});
+     vec2 offset=vec2(${PDLS.dx/1000},${PDLS.dy/1000});
+     float dist=min(length(vec2(abs(top.x),top.y)-offset),length(vec2(abs(lower.x),-lower.y)-offset));
+     float core=length(st+slope*(vLocal.z+${-PDLS.core/1000}));
+     float flare=(.14*exp(-630.*dist*dist)+.86*exp(-3010.*dist*dist))*(.14+.86*pow(sat(-eye.z),5.))*(.65+.35*lampsOn);
      float beam=(.76*exp(-740.*core*core)+.32*exp(-122.*core*core))*smoothstep(.105,.47,lampsOn);
      float edge=smoothstep(.71,.994,vUV.y);
-     float film=sin(14.5*cv+edge*1.91);
-     vec3 interference=vec3(.90+.05*film,.95+.03*sin(17.2*cv+.12),1.-.05*film);
-     float reflection=.13+.70*f+.16*edge+.12*pow(1.-cv,1.64);
-     vec3 pale=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.55);
-     vec3 coated=pale*interference*(.84+.52*edge)+keyTint*direct*(shine*2.+.16*pow(sunR,49.));
-     col=coated+vec3(.784,.904,1.)*(flare+beam);
+     float reflection=.148+.56*f+.117*edge+.42*pow(1.-cv,1.73);
+     vec3 pale=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.68);
+     vec3 coated=pale*(1.18+.45*edge)+keyTint*direct*(shine*2.7+.13*pow(sunR,49.));
+     // Stress colour in polycarbonate only shows in grazing, bright light.
+     float fringe=exp(-47.*s2(vUV.y-.821))*smoothstep(.36,.86,1.-cv);
+     coated*=1.+fringe*(.109*cos(18.*cv+vec3(.4,2.,4.))+.046);
+     coated+=vec3(.034,.051,.081)*fill*(1.-edge);
+     coated*=1.-.71*smoothstep(.91,.985,vUV.y);
+     col=coated+vec3(1.,.988,.942)*flare+vec3(.834,.929,1.)*beam;
      alpha=sat(reflection+.54*flare+.53*beam)*glassFade;
    }else if(k==42){
      float f=vUV.y;
      float notch=sin(vUV.x*6.2832);
-     vec3 lens=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.5)*vec3(.20,.24,.29)+vec3(.012,.015,.022);
-     lens+=vec3(.021,.035,.055)*pow(1.-f,2.)+.135*shine;
+     vec3 lens=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.5)*vec3(.192,.225,.266)+vec3(.021,.025,.033);
+     vec3 eye=normalize(vSurfaceView);
+     vec2 aperture=(vLocal.xy-vec2(sign(vLocal.x)*${PDLS.x/1000},${PDLS.y/1000}))/vec2(.0388,.0273)+.53*eye.xy;
+     float horizon=exp(-38.*s2(aperture.y+.52-.18*s2(aperture.x)));
+     // Multiple images of the upper reflectors in the convex projector.
+     float ghost=length((aperture-vec2(.035,.22))*vec2(1.,.79));
+     float twin=length((vec2(abs(aperture.x),aperture.y)-vec2(.65,.11))*vec2(1.7,.76));
+     float caustic=(.14*exp(-113.*s2(ghost-.30))+.109*exp(-123.*s2(twin-.25))+.104*exp(-24.*ghost*ghost))
+        *(.49+.54*smoothstep(-.095,.256,aperture.y)+.16*cos(13.*aperture.x+5.*eye.x));
+     float glints=exp(-880.*s2(aperture.y+.79))*exp(-174.*s2(abs(aperture.x)-.38));
+     lens+=skyLight(vec3(.74,.82,.97))*fill*(.168*horizon+.32*exp(-52.*s2(f-.95))*horizon+.062*pow(1.-f,2.));
+     lens+=skyLight(vec3(.93,.90,.81))*fill*(caustic+glints)+.31*shine;
      float rim=smoothstep(.77,1.,f);
      lens+=rim*vec3(.106,.152,.176)*(.56+.44*notch);
      // A bright core and rings of the lens around it, not a white tile.
@@ -439,36 +661,47 @@ export function finish(stage){
      vec2 cell=abs(fract(vUV)-.5);
      float grain=dot(cell,vec2(.713,1.));
      float detail=1./(1.+.167*dot(fwidth(vUV),fwidth(vUV)));
-     float facet=.7+(.81-grain*1.72)*detail;
-     col=(base*.52*light+vec3(.039,.042,.049)+env*.27)*facet;
+     float facet=.76+(.702-grain*1.54)*detail;
+     col=(base*(.68*light+.32*fill)+env*.181)*facet;
    }else if(k==5||k==11||k==18){
      if(k==11){
        col=env*.83+base*.04;
        if(hasRear>.5){
-         vec2 coord;
+         // Map each pane to its own slice of car geometry and the
+         // matching angular window on the shared rear-facing view.
+         vec2 st,ray,part;
          if(vLocal.y>1.05){
-           vec2 st=vUV/vec2(226.,57.);
-           coord=vec2(.502,.507)+st*vec2(-.713,.51);
+           st=vUV/vec2(-226.,57.);
+           ray=${mirrorRay(0)};
+           part=vec2(.5,.5)+st*vec2(.5,1.);
          }else{
            float s=sign(vLocal.x);
-           vec2 st=(vLocal.xy-vec2(s*.907,.907))/vec2(.185,.103);
-           coord=vec2(.5-.284*s,.43)+st*vec2(-.331,.539);
+           st=clamp((vLocal.xy-vec2(s*.915,.904))/vec2(-.163,.118),-.49,.49);
+           ray=${mirrorRay(1)};
+           part=vec2(.5+.375*s,.5)+st*vec2(.25,1.);
          }
-         col=texture2D(behind,clamp(coord,.001,.999)).rgb*vec3(.817,.855,.893)+vec3(.023,.026,.031);
+         vec3 road=texture2D(behind,vec2(.5)+ray*vec2(.9375,2.5)).rgb;
+         vec4 rimView=texture2D(nearMirror,part);
+         col=(road*(1.-rimView.a)+rimView.rgb)*vec3(.773,.812,.857)+vec3(.016,.019,.023);
        }
      }else if(k==18){
        // Coated polycarbonate lens. Double internal reflections become
        // more prominent at grazing incidence on the fender.
-       col=env*vec3(.9,.98,1.1)+vec3(.027,.033,.049);
+       col=env*vec3(.84,.88,.91)+vec3(.017,.021,.028);
        col+=keyTint*direct*(shine*1.6+.18*pow(sunR,39.));
        float edge=pow(abs(vUV.y-.5)*2.,4.);
        col+=vec3(.021,.036,.065)*edge;
-       alpha=(.174+.38*f+.13*edge)*glassFade;
+       alpha=(.127+.36*f+.09*edge)*glassFade;
+       if(vLocal.z< -1.97&&vLocal.y<.46)alpha*=.54;
      }else{
-       vec3 skyGlow=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.72);
-       col=mix(base*vec3(.66,.79,.69),skyGlow,.27+.58*f);
+       env=closeReflection(env,r,fill);
+       vec3 skyGlow=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.63);
+       // Transmitted cabin light falls quickly into the roof shadow.
+       float glazing=.356+.574*pow(1.-cv,3.43);
+       col=mix(base*vec3(.395,.545,.46),skyGlow,glazing);
        col+=keyTint*shine*.84;
-       alpha=(.525+.37*f)*glassFade;
+       alpha=min(1.,.675+.291*f+.22*water)*glassFade;
+       col+=vec3(.039,.042,.044)*water;
        if(glassFade<.1&&vLocal.z<-.21){
          // Mirror the binnacle, defroster and dash top in the laminated screen.
          vec2 p=vLocal.xy;
@@ -482,32 +715,62 @@ export function finish(stage){
        }
      }
    }else if(k==20){
-     col=mix(base*(.4+light),env*.9,.12+.80*f)+keyTint*shine*.71;
+     col=mix(base*(.4+light),env*.97,.28+.69*f)+keyTint*shine*.95;
      float border=1.-smoothstep(.0,.24,min(vUV.y,1.-vUV.y));
      col+=vec3(.02)*border;
-     alpha=.12+.70*f+.10*border;
+     alpha=.162+.68*f+.083*border;
+     // Scatter in the outer lens gives the brake lights a red fringe.
+     if(vLocal.y>.60){
+       float side=smoothstep(.495,.52,vUV.x)*(1.-smoothstep(.711,.736,vUV.x));
+       float beam=exp(-2900.*s2(vLocal.y-.732))*brake*side;
+       col+=vec3(.83,.006,.017)*beam;
+       alpha=sat(alpha+.34*beam);
+     }
    }else if(k==6){
-     float band=smoothstep(0.,.33,vUV.y)*smoothstep(1.,.685,vUV.y);
-     col=vec3(.999,.055,.119)*(.731+band*.381+brake*.34)+vec3(.061,.192,.15)*band+vec3(.47,.23,.135)*brake;
+     float band=1.-smoothstep(.16,.50,abs(vUV.y-.5));
+     float guide=1.-smoothstep(.015,.23,abs(vUV.y-.48));
+     float cells=cos(vUV.x*530.)/(1.+s2(fwidth(vUV.x)*92.));
+     col=vec3(1.,.037,.061)*(.39+.62*band+.26*guide+.044*cells)+vec3(.063,.112,.094)*guide;
+     // Only the two outboard modules and the high-mounted stop lamp
+     // brighten with the pedal. The light bar stays at running intensity.
+     col*=.83+.17*lampsOn;
+     col+=env*.074;
    }else if(k==7){
-     vec2 ridges=vLocal.xy*vec2(458.,9.);
-     float ripple=.206*cos(6.2832*ridges.x)/(1.+dot(fwidth(ridges),fwidth(ridges)));
-     col=base*vec3(1.19,1.23,1.33)*(.57+.43*cv+ripple);
+     vec2 ridges=vLocal.xy*vec2(798.,702.);
+     vec2 wave=cos(6.2832*ridges);
+     float ripple=.14*(wave.x+wave.y)/(1.+dot(fwidth(ridges),fwidth(ridges)));
+     float intensity=mix(1.49,1.18,smoothstep(.05,.81,lampsOn));
+     float lens=1.-.26*smoothstep(.73,.97,vUV.y);
+     col=base*intensity*(.46+.54*cv*cv+ripple)*lens;
    }else if(k==8){
-     vec2 grid=vUV;
-     vec2 q=vec2(1.,1.7320508);
-     vec2 p=grid*vec2(1.,.8660254);
-     vec2 a=mod(p,q)-q*.5,b=mod(p+q*.5,q)-q*.5;
-     vec2 local=dot(a,a)<dot(b,b)?a:b;
-     vec2 diff=abs(local);
-     float cell=max(diff.x,dot(diff,vec2(.5,.866)));
-     float blur=max(.004,.37*max(fwidth(p.x),fwidth(p.y)));
-     float bar=smoothstep(.418-blur,.418+blur,cell);
-     float unresolved=smoothstep(.15,.43,blur);
-     if(bar<.035&&unresolved<.11)discard;
-     float bevel=.6+.48*smoothstep(.40,.49,cell);
-     vec3 wire=(base+.029+light*.226+env*.146)*bevel;
-     col=mix(wire*bar,vec3(.068,.073,.082)*(.68+.48*direct),unresolved);
+     if(vLocal.z< -1.96||vLocal.y>.8){
+       // Expanded metal across the radiator and ducts. Two diagonal strands at
+       // different depths form a flat diamond, with a folded bright edge.
+       vec2 grid=vec2(vUV.x+vUV.y,vUV.x-vUV.y);
+       vec2 line=abs(fract(grid+.5)-.5);
+       vec2 aa=clamp(.53*fwidth(grid),vec2(.002),vec2(.54));
+       vec2 wire=1.-smoothstep(.078-aa,.078+aa,line);
+       float cover=1.-(1.-wire.x)*(1.-wire.y);
+       float unresolved=smoothstep(.22,.48,max(aa.x,aa.y));
+       if(cover<.025&&unresolved<.02)discard;
+       vec3 strand=(base*(.64+.47*fill)+.155*light+.099*env)*(.73+.37*wire.x+.11*wire.y);
+       strand+=vec3(.071,.077,.081)*smoothstep(.018,.068,min(line.x,line.y));
+       vec3 diffuse=base*(.31+.25*fill)+light*.052;
+       col=mix(cover*strand,diffuse,unresolved);
+     }else{
+       vec2 q=vec2(1.,1.7320508);
+       vec2 p=vUV*vec2(1.,.8660254);
+       vec2 a=mod(p,q)-q*.5,b=mod(p+q*.5,q)-q*.5;
+       vec2 diff=abs(dot(a,a)<dot(b,b)?a:b);
+       float cell=max(diff.x,dot(diff,vec2(.5,.866)));
+       float blur=max(.004,.37*max(fwidth(p.x),fwidth(p.y)));
+       float bar=smoothstep(.418-blur,.418+blur,cell);
+       float unresolved=smoothstep(.15,.43,blur);
+       if(bar<.035&&unresolved<.11)discard;
+       float bevel=.6+.48*smoothstep(.40,.49,cell);
+       vec3 wire=(base+.029+light*.226+env*.146)*bevel;
+       col=mix(wire*bar,vec3(.068,.073,.082)*(.68+.48*direct),unresolved);
+     }
    }else if(k==9||k==16){
      float grain=noise(floor(vLocal.xz*1600.+vLocal.y*1800.));
      col=base*(vec3(.36,.395,.452)+.34*up+.21*direct*facing)*(.928+.14*grain);
@@ -517,14 +780,31 @@ export function finish(stage){
      float prism=.5+.5*cos(vUV.x*207.)*cos(vUV.y*45.);
      float scatter=.92+.17*(prism-.5)/(1.+250.*dot(fwidth(vUV),fwidth(vUV)));
      col=base*(.42+.16*direct+.13*cv)*scatter+vec3(.143,.008,.016)*up+env*.079;
-     col+=vec3(.98,.082,.022)*brake*step(.6,vLocal.y);
+     if(vLocal.y>.60){
+       bool high=vLocal.y>.88;
+       float stop=high?1.:step(.48,abs(vLocal.x))*step(vLocal.y,.738);
+       if(stop>.5&&!high)col=base*(light+.64*fill)+env*.16;
+       float edge=1.-smoothstep(.24,.5,abs(vUV.y-.5));
+       col+=vec3(2.24,.088,.071)*brake*stop*(.62+.38*edge)*scatter*(high?.80:1.);
+     }else{
+       float flutes=cos(vUV.x*398.+.49*cos(vUV.y*63.));
+       float rim=smoothstep(.36,.5,abs(vUV.y-.5));
+       col=base*(.28+.32*light+.11*cv)*(.94-.49*rim+.13*flutes/(1.+s2(87.*fwidth(vUV.x))));
+       col+=vec3(.066,.003,.006)*pow(cv,4.)*fill+env*.044;
+     }
    }else if(k==19){
-     float dust=.048*fb(vLocal.yz*121.)+.09*smoothstep(.183,.224,length(vLocal.yz));
-     // Lacquer over yellow: the colour stays full, the coat mirrors a little.
+     float dust=.029*fb(vLocal.yz*121.)+.047*smoothstep(.183,.224,length(vLocal.yz));
+     // Lacquer on the casting. Broad, warm bounce from the barrel and
+     // cool highlights along the radiused name pad and the bridge edges.
      vec3 pale=vec3(dot(env,vec3(.3,.6,.1)));
-     col=(base*(light*.98+vec3(.10))+pale*(.022+.22*f)+shine*.25+base*keyTint*direct*pow(sunR,12.)*.22)*(1.-dust);
+     float coat=pow(1.-cv,2.25);
+     vec3 bounce=vec3(.186,.18,.141)*(.52+.48*sqrt(contact));
+     col=base*(light*1.16+bounce)*(1.-dust);
+     col+=mix(pale,env,.31)*(.066+.47*coat)+shine*.48+keyTint*direct*pow(sunR,42.)*.235;
+     col+=skyLight(vec3(.113,.124,.135))*smoothstep(.41,.96,n.y)*(.24+.76*airy);
    }else if(k==17){
      col=base*(.9+.3*direct)+env*.04;
+     if(vLocal.z>2.)col+=lampsOn*vec3(.873,.895,.92);
    }
    // What a crash leaves: scratches along the flanks, bare metal in the
    // folds, dead lamps and cracked glass.

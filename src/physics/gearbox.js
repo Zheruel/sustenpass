@@ -62,7 +62,8 @@ export const gearbox={
   // Brake to a stop. Hold the brake at walking pace to engage reverse.
   if(stop>.2&&speed<.6&&this.gear!==0&&!input.pilot&&!input.handbrake&&gas<.1){if((this.reverseHold+=dt)>.42)this.change(0)}else this.reverseHold=0
   if(this.gear===0){if(gas>.12&&speed<.8)this.change(1);else [gas,stop]=[stop,gas]}
-  if(!input.pilot&&!input.analog&&this.gear>0)[gas,stop]=this.feet(gas,stop,dt)
+  if(!input.pilot&&!(input.analogPedals??input.analog)&&this.gear>0)[gas,stop]=this.feet(gas,stop,dt)
+  else{this.footGas=gas;this.footBrake=stop}
   this.throttle=damp(this.throttle,gas,gas>this.throttle?22:35,dt)
   this.brake=damp(this.brake,stop,stop>this.brake?30:22,dt)
   this.hand=damp(this.hand,input.handbrake?1:0,28,dt)
@@ -117,7 +118,21 @@ export const gearbox={
   // The engine gives no more than the tyres can take, minus what the bend
   // already asks of them. That is what lets one stand on the pedal.
   let pull=G*torque(this.rpm)*work*.885*(this.hand>.4?0:1)
-  if(this.assist){const w=this.wheels,tight=this.assist===2&&this.calmEsc<.1;let can=0;for(const q of [w[2],w[3]])can+=q.fz*q.surface.mu*RR*Math.sqrt(Math.max(.10,1-(q.sy*(tight?.92:this.calmEsc>.1?.35:.40))**2));const most=can*(tight?.99:this.calmEsc>.1?1.45:2.2);this.trim=Math.min(1,most/(pull+1));pull=Math.min(pull,most)}
+  if(this.assist){
+   // Share the rear tyres between acceleration and cornering. Sport
+   // allows some overspeed, especially after a deliberate handbrake pull.
+   const road=this.assist===2,free=smooth(0,.6,this.calmEsc)
+   const lateral=mix(road?.92:.76,.36,free)
+   let available=0
+   for(let i=2;i<4;i++){
+    const q=this.wheels[i]
+    const normal=q.fz*q.surface.mu*RR
+    available+=normal*Math.sqrt(Math.max(.10,1-(q.sy*lateral)**2))
+   }
+   const most=available*mix(road?.99:1.19,1.42,free)
+   this.trim=Math.min(1,most/(pull+1))
+   pull=Math.min(pull,most)
+  }
   return back*pull-sign*G*drag
  },
  /** `pop` is what light and sound make of the exhaust: a crack on hard

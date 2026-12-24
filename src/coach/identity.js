@@ -1,13 +1,12 @@
 import * as T from 'three'
-import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,
-   blue,white,ink,black,silver,sides,tau,plus,normalize,cross,canvasTexture,decal} from '../model.js'
+import {BLACK,METAL,FOG,ALLOY,ink,black,sides,normalize,canvasTexture,decal} from '../model.js'
 import {vehicleLight} from '../vehicle-light.js'
-import {common,add,mult} from '../graphics.js'
-import {mix,smooth,clamp} from '../route.js'
+import {common,add} from '../graphics.js'
+import {mix} from '../route.js'
 import {tail,across,outward} from './tail.js'
-import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded,edgePath,ribbon,bezier,fillets,mould} from './curves.js'
+import {steel,deep,trim,fillets,mould} from './curves.js'
 
-const chrome=[.53,.54,.56]
+const chrome=[.79,.805,.83]
 const outer=fillets([[0,0,4],[45,0,4],[45,20,4],[0,20,4]],3)
 const inside=fillets([[5,4,1.8],[40,4,1.8],[40,16,1.8],[5,16,1.8]],3)
 const counter=fillets([[5,12,1],[39,12,1],[39,16,1],[5,16,1]],2)
@@ -24,44 +23,50 @@ export const gt3=[fillets([[44,25],[21,25,5],[9,22,6],[1,13,6],[0,6,3],[8,0,5],[
    fillets([[84,25],[115,25,2],[122,22,4],[122,17,3],[116,13,3],[121,10,2],[120,4,3],[114,0,5],[78,0],[80,5],[110,5,2],[113,7],[112,10,1],[90,10],[91,14],[112,14,2],[116,17,2],[114,20],[83,20]],3)
  ]
 // Cast lettering on the inside wall of the PDLS housing.
-export function opticalMark(body,s){
- const frame=(u,v,h=0)=>[s*(625-13*h)-u,661+v+u*s*.18,-1766+s*u*1.41-.34*v-16*h]
- body.quad(BLACK,ink,frame(-21,-2),frame(21,-2),frame(21,5),frame(-21,5))
+export function opticalMark(body,frame){
+ // The strip follows the curvature of the reflector, including the ends.
+ body.patch(BLACK,ink,14,2,(u,v)=>frame(26*u-13,5.6*v-2.8,.46))
  word.forEach(([ring,holes],i)=>{
-    const at=(x,y,d)=>frame(((i-3)*64-22.5+x)*.0875,y*.155,.031+.023*d)
+    const at=(x,y,d)=>frame(((i-3)*64-22.5+x)*.054,(y-10)*.124,.61+.39*d)
     mould(body,FOG,[.814,.866,.927],ring,at,1,holes)
  })
 }
 function badges(body){
+ const plinth=fillets([[-1,-1.3,1.8],[46,-1.3,1.8],[46,21.3,1.8],[-1,21.3,1.8]],4)
  word.forEach(([ring,h],i)=>{
-    const origin=(i-3)*81.7-22.5
+    const origin=(i-3)*86.5-24.75
     const base=(x,y,d)=>{
-       x+=origin
-       const p=tail(across(Math.abs(x),736),736,15);return [x,726+y,p[2]+d]
+       x=x*1.1+origin
+       const p=tail(across(Math.abs(x),733),733,15);return [x,722+y*1.045,p[2]+d]
     }
-    mould(body,BLACK,deep,ring,base,17,h)
-    mould(body,METAL,chrome,ring,(x,y,d)=>base(x,y,d+16.9),2.6,h)
+    mould(body,BLACK,ink,plinth,base,25,[],.54)
+    mould(body,METAL,chrome,ring,(x,y,d)=>base(x,y,d+24.9),2.9,h,.21)
  })
  const glyphs=gt3
  for(const pts of glyphs){
    const locate=(x,y,d)=>{
-      const u=(x-61)*1.12+.43*(y-12.5),v=(y-12.5)*1.18
-      const Y=681+.52*v,q=across(Math.abs(u),Y),n=outward(q,Y);return add([u,Y,tail(q,Y)[2]],[n[0]*Math.sign(u),n[1],n[2]],d)
+      const u=(x-61)*1.165+.46*(y-12.5),v=(y-12.5)*1.27
+      const Y=686+.5*v,q=across(Math.abs(u),Y),n=outward(q,Y);return add([u,Y,tail(q,Y)[2]],[n[0]*Math.sign(u),n[1],n[2]],d)
    }
-   mould(body,BLACK,ink,pts,locate,3.8,[],.51)
+   mould(body,BLACK,black,pts,locate,3.1,[],.31)
  }
 }
 export function identifiers(body){
  badges(body)
- body.solid(BLACK,ink,[0,487,2167],[518,123,20],[.059,0,0],7,3)
- body.solid(ALLOY,black,[0,487,2178],[506,116,7],[.059,0,0],3,2)
+ body.solid(BLACK,ink,[0,487,2163],[515,121,15],[.059,0,0],5,3)
+ body.solid(ALLOY,black,[0,487,2172],[506,116,6],[.059,0,0],2.7,2)
  body.solid(BLACK,deep,[0,566,2185],[43,15,37],[.15,0,0],7,2)
  body.shell(METAL,trim,[0,566,2201],[0,565,2207],5,7,18)
- body.solid(BLACK,ink,[0,383,-2328],[319,88,27],[0,0,0],7,3)
- body.solid(ALLOY,black,[0,383,-2342],[305,85,6],[0,0,0],2.7,2)
+ body.solid(BLACK,ink,[0,383,-2322],[313,87,32],[-.116,0,0],5,3)
+ body.solid(ALLOY,black,[0,383,-2340],[305,85,6.6],[-.116,0,0],2.6,2)
  for(const x of sides){
-    body.shell(METAL,steel,[x*241.5,487,2176],[x*241.5,487,2187],4,4,9)
-    body.shell(METAL,steel,[x*139,383,-2340],[x*139,383,-2349],3,3,9)
+    // Two small downward-facing lamps, flush with the lip either side
+    // of the camera. The two pools overlap in the middle of the plate.
+    body.solid(BLACK,ink,[x*144,572,2191],[55,6,26],[0,0,0],2.7,2)
+    body.solid(FOG,[.464,.472,.482],[x*144,568.9,2191],[41,2,17],[0,0,0],.93,2)
+    body.solid(BLACK,ink,[x*162,487,2150],[39,94,23],[.059,0,0],3,2)
+    body.shell(METAL,steel,[x*241.5,487,2172],[x*241.5,487,2176.6],3.7,3.7,12)
+    body.shell(METAL,steel,[x*139,383,-2340],[x*139,383,-2344.7],2.9,2.9,12)
  }
 }
 function coat(ctx,bear){
@@ -87,10 +92,20 @@ function numericPlate(rear,text='BE · 911 992',scale=1){
    c.fillStyle='#292a2b';c.fillRect(0,0,w,h)
    c.fillStyle='#e7e8e1';c.beginPath();c.roundRect(4,4,w-8,h-8,17);c.fill()
    c.lineWidth=2;c.strokeStyle='#a5a9a8';c.stroke()
+   // Rolled aluminium edge and a narrow shadow under the plate holder.
+   const enamel=c.createLinearGradient(0,0,0,h)
+   enamel.addColorStop(0,'#93958f');enamel.addColorStop(.077,'#d7dad4')
+   enamel.addColorStop(.78,'#eeefea');enamel.addColorStop(1,'#c7cac4')
+   c.fillStyle=enamel;c.fill()
+   c.beginPath();c.roundRect(11,11,w-22,h-22,13)
+   c.strokeStyle='#70726d';c.lineWidth=3.4;c.stroke()
+   c.translate(0,2);c.strokeStyle='#f6f7ed';c.lineWidth=2;c.stroke()
+   c.translate(0,-2)
    c.save()
    c.translate(w*.5,h*.523);c.textAlign='center';c.textBaseline='middle'
    c.font='600 '+Math.floor(h*.762)+'px Helvetica Neue, Arial'
-   c.fillStyle='#191a1c';c.shadowColor='#73797c';c.shadowBlur=1;c.shadowOffsetY=3
+   c.fillStyle='#777b7a';c.fillText(text,1.8,4,rear?864:781)
+   c.fillStyle='#101216';c.shadowColor='#535659';c.shadowBlur=2;c.shadowOffsetY=2
    c.fillText(text,0,1,rear?864:781);c.restore()
    if(rear)for(const s of sides){
      c.save();c.translate(w*.5+s*531,h*.495);c.scale(1.48,1.48);coat(c,s>0);c.restore()
@@ -125,7 +140,7 @@ export function crestMap(){
    c.strokeStyle='#f8da8e';c.lineWidth=4;c.stroke(edge)
  })
 }
-function foil(map,stage){
+function foil(map,stage,litPlate=false){
  return new T.ShaderMaterial({
    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-6,uniforms:{...stage.u,film:{value:map}},side:T.DoubleSide,transparent:false,
    vertexShader:`
@@ -134,7 +149,7 @@ function foil(map,stage){
     void main(){
       tex=uv;norm=mat3(modelMatrix)*normal;
       vec4 p=modelMatrix*vec4(position,1.);world=p.xyz;
-      gl_Position=projectionMatrix*viewMatrix*p;
+      gl_Position=projectionMatrix*(modelViewMatrix*vec4(position,1.));
     }`,
    fragmentShader:common+`
     ${vehicleLight}
@@ -148,17 +163,25 @@ function foil(map,stage){
       float direct=shadeAt(world,n)*(1.-shade);
       float sunPart=max(0.,dot(n,sun))*direct;
       vec3 base=pow(c.rgb,vec3(.45455));
-      vec3 litInk=base*(skyLight(vec3(.812,.836,.865))-.34*shade+sunLight(vec3(.31))*sunPart);
-      gl_FragColor=vec4(litInk*mix(.074,1.,roadFill(world)),1.);
+      vec3 litInk=base*(skyLight(vec3(.771,.79,.808))-.34*shade+sunLight(vec3(.32))*sunPart);
+      float dirt=fb(tex*vec2(134.,38.));
+      litInk*=.967+.058*dirt;
+      litInk*=mix(.074,1.,roadFill(world));
+      ${litPlate?`
+      vec2 offset=vec2(abs(tex.x-.5)-.288,(1.-tex.y)*.188);
+      float reach=.22+.78/(1.+35.*dot(offset,offset));
+      vec3 lamp=base*vec3(.445,.454,.46)*max(nightfall,shade)*reach;
+      litInk=sqrt(litInk*litInk+lamp*lamp);`:''}
+      gl_FragColor=vec4(litInk,1.);
     }`
  })
 }
 /** A number plate as a material, for the cars of others at half the size. */
 export const plate=(stage,rear,text)=>foil(numericPlate(rear,text,.4),stage)
 export function insignia(ext,stage){
- const skins=[foil(numericPlate(false),stage),foil(numericPlate(true),stage)]
- decal(ext,skins[0],.3,.08,[0,.383,-2.351],[0,Math.PI,0])
- decal(ext,skins[1],.5,.11,[0,.487,2.188],[.059,0,0])
+ const skins=[foil(numericPlate(false),stage),foil(numericPlate(true),stage,true)]
+ decal(ext,skins[0],.3,.08,[0,.38257,-2.34372],[-.116,Math.PI,0])
+ decal(ext,skins[1],.5,.11,[0,.4868,2.17542],[.059,0,0])
  ext.userData.plate=text=>skins.forEach((m,i)=>{const old=m.uniforms.film.value;m.uniforms.film.value=numericPlate(!!i,text);old.dispose()})
  decal(ext,foil(crestMap(),stage),.061,.072,[0,.574,-2.132],[1.028,Math.PI,0])
  const cover=canvasTexture(246,74,(c,w,h)=>{

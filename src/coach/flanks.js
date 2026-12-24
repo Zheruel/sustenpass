@@ -3,7 +3,7 @@ import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,
 import {add,mult} from '../graphics.js'
 import {mix,smooth,clamp} from '../route.js'
 import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded,edgePath,ribbon} from './curves.js'
-import {frontJoint,frontAxle,rearAxle,rearJoint,flankZ,flank,arch,archY,belt,section,point} from './sections.js'
+import {frontJoint,frontAxle,rearAxle,rearJoint,flankZ,flank,arch,archY,belt,section,point,spatTop} from './sections.js'
 import {frontWing} from './optics.js'
 
 const edges=[-1676,-916,775,1547]
@@ -20,6 +20,10 @@ function sideSkin(body,glass,s){
    const [z,y,h,r]=arch(zc)
    const bottom=side=>flank(flankZ(z+side*r),12)[1]
    const strip=times(64,u=>[z-r*Math.cos(Math.PI*u),y+h*Math.sin(Math.PI*u)])
+   // Put a station at the top of the bumper spat so the moulding can
+   // continue around the exposed edge, right through to the liner.
+   const stop=zc===frontAxle?8:0
+   if(stop)strip[stop]=[z-r*Math.sqrt(1-((spatTop-y)/h)**2),spatTop]
    for(let j=1;j<=9;j++){
      strip.unshift([z-r,mix(y,bottom(-1),j/9)])
      strip.push([z+r,mix(y,bottom(1),j/9)])
@@ -31,7 +35,11 @@ function sideSkin(body,glass,s){
      return add([s*(Math.abs(q[0])-d[0]),q[1],q[2]],a,d[1])
    }
    const lipSection=[[-.1,2.4],[.012,0],[.6,-1.7],[2.65,-2.61],[7.2,-2.67],[12.2,-1.8],[22,-.1],[43,4]]
-   body.patch(PAINT,blue,rim.length-1,lipSection.length-1,(u,v)=>lip(u,lipSection[Math.round(v*(lipSection.length-1))]))
+   const split=stop?stop+9:0
+   const roll=(k,c,start,end)=>body.patch(k,c,end-start,lipSection.length-1,(u,v)=>
+     lip(mix(start,end,u)/(rim.length-1),lipSection[Math.round(v*(lipSection.length-1))]))
+   if(split)roll(45,[.109,.112,.12],0,split)
+   roll(PAINT,blue,split,rim.length-1)
    body.patch(RUBBER,ink,rim.length-1,3,(u,v)=>{
      const q=lip(u,[mix(9,285,v),mix(1,23,v)])
      if(v===1)q[0]=s*566
@@ -176,9 +184,9 @@ function sideLight(body,glass,s){
    return mirror(add(p,[.92,.17,-.41],d),s)
  }
  body.patch(BLACK,deep,28,5,(u,v)=>fn(u,v,1.5))
- body.patch(ALLOY,[.135,.147,.162],28,5,(u,v)=>fn(.06+.93*u,.1+.768*v,2.7))
- body.patch(METAL,steel,28,3,(u,v)=>fn(.16+.824*u,.346+.279*v,3.8))
- body.patch(FOG,[.871,.876,.925],13,3,(u,v)=>fn(.761+.22*u,.348+.268*v,4.2))
+ body.patch(ALLOY,[.081,.089,.098],28,5,(u,v)=>fn(.06+.93*u,.1+.768*v,2.7))
+ body.patch(METAL,[.243,.254,.266],28,3,(u,v)=>fn(.09+.852*u,.302+.28*v,3.8))
+ body.patch(44,[.303,.314,.322],28,4,(u,v)=>fn(.124+.772*u,.312+.228*v,4.2),(u,v)=>[u*.13,v])
  glass.patch(LENS,trim,28,6,(u,v)=>fn(u,v,5+1.6*Math.sin(v*Math.PI)))
 }
 export function sidePanels(body,glass){

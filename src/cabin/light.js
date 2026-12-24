@@ -121,10 +121,19 @@ export const cabinLight=`
        rad=base*(.44+.69*light0)*(.8+.24*abs(sin(vUV.x*6.28))+grain*.31);
        rad*=1.-.824*gap*g;
     }else if(k==33){
-       float m=texture2D(inkMap,vUV).r;
-       if(m<.13)discard;
-       rad=base*(.71+.27*light0)*(.36+.67*m);
-       night=1.-.23*shade;
+       vec4 print_=texture2D(inkMap,vUV);
+       if(vUV.x<.08&&vUV.y<.17){
+         // Colour region of the legend sheet. The fine metallic inlay
+         // reflects the glass and stays in the steering wheel's shadow.
+         if(print_.a<.45)discard;
+         base=mix(print_.rgb,vec3(dot(print_.rgb,vec3(.3,.6,.1))),.13);
+         rad=base*(.43+.51*light0+.23*aperture);
+         clear=.13*aperture+.54*keyTint*direct*pow(sunR,98.);
+       }else{
+         if(print_.r<.13)discard;
+         rad=base*(.71+.27*light0)*(.36+.67*print_.r);
+         night=1.-.23*shade;
+       }
     }else if(k==38){
        rad=base*(.88+.113*light0);
        night=1.-.18*shade;

@@ -10,7 +10,8 @@ import {clamp,mix,smooth} from '../route.js'
 // height, depth at the centre line, direction dx/dz at the joint, squareness
 const profile=cubic([
  [130,2150,-.05,2.62],[240,2178,-.05,2.62],[380,2196,-.055,2.6],[470,2207,-.06,2.57],[540,2216,-.075,2.55],[585,2222,-.095,2.53],
- [612,2222,-.115,2.52],[640,2211,-.14,2.5],[670,2186,-.18,2.47],[700,2156,-.25,2.5],[725,2132,-.34,2.54],[745,2123,-.42,2.55],[775,2115,-.52,2.55],[800,2110,-.6,2.55]
+ [612,2225,-.115,2.52],[630,2224,-.134,2.51],[638,2222,-.141,2.505],[644,2218,-.148,2.5],
+ [652,2209,-.157,2.49],[670,2188,-.18,2.47],[700,2156,-.212,2.59],[725,2134,-.23,2.77],[745,2127,-.246,2.94],[775,2121,-.28,3.12],[800,2117,-.33,3.2]
 ])
 const joint=cubic([120,170,240,310,380,450,520,580,620,660,700,745,775,800].map(y=>{
  // The quarter panel itself, sampled once and evened out.
@@ -78,7 +79,12 @@ export function outward(q,y,of=tail){
  return n.map(x=>x/l)
 }
 // Lines on that surface, traced from the photographs: q or half width, height.
-const rows1=[[0,774],[.3,773],[.5,771],[.7,766],[.85,761],[.98,756],[1.05,755]]
+const rows1=[[0,780],[.3,778],[.5,775],[.7,771],[.85,765],[.97,758],[1,756],[1.05,755]]
 export const lampTop=q=>[spline(rows1,q)]
-const rows2=[[-.1,729],[0,729],[.2,729],[.36,729],[.398,728],[.418,715],[.45,700.5],[.52,697.5],[.68,694],[.79,694],[.865,702],[.92,722],[.975,755.5],[1,756],[1.05,756]]
+// The lower shoulder is wider than the rail above it. Follow the return
+// in plan as well as in elevation, keeping the outer lens edge nearly
+// upright in rear view while the side tapers into the quarter panel.
+const rows2=[[-.1,723],[0,723],[.2,723],[.366,722],[.384,720],[.394,710],[.405,701],[.422,696],
+ [.458,694],[.56,693],[.735,692],[.794,693],[.827,696],[.845,703],[.868,716],[.899,729],
+ [.928,738],[.963,747],[.988,753.3],[1,756],[1.05,756]]
 export const lampBottom=q=>[spline(rows2,q)]

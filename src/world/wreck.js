@@ -22,7 +22,7 @@ const movers=new Map()
 function moving(material){
  let m=movers.get(material);if(m)return m
  m=new T.ShaderMaterial({uniforms:material.uniforms,fragmentShader:material.fragmentShader,side:T.DoubleSide,defines:material.defines,
-  vertexShader:basicVertex.replace('vP=position;','vec4 at=modelMatrix*vec4(position,1.);vP=at.xyz;').replace('vN=normal;','vN=mat3(modelMatrix)*normal;').replace('vec4(position,1.);\n  }','at;\n  }')})
+  vertexShader:basicVertex.replace('vP=position;','vP=(modelMatrix*vec4(position,1.)).xyz;').replace('vN=normal;','vN=mat3(modelMatrix)*normal;')})
  movers.set(material,m);return m
 }
 /** A broken stone: a box that lost its corners. */

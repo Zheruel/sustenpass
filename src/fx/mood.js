@@ -8,16 +8,16 @@ import {landMap,skyView} from './air.js'
  * sunTone() and skyTone(), glowTint what the land throws back. */
 const MORNING=[1,.729,.179],EVENING=[-.914,.231,.407]
 export const MOODS={
- morning:{relief:'relief',land:'morning',sun:MORNING,air:{height:35.7,mie:3.2,power:5.2,filter:[.74,.96,1.10]},
-  sunTint:[1.045,1,.925],skyTint:[1.02,1.07,1.09],glowTint:[1,1,1],glow:[1.1,1.04,.95],disc:1,
-  haze:[.34,.42,.52],hazeSun:[1.0,.98,.94],thick:1.7,mist:.00002,shaft:[.44,.41,.34],
-  clouds:{sun:[1.34,1.28,1.18],sky:[.30,.37,.47],base:[.17,.22,.30],far:[.56,.78,1.02],cover:.40},dusk:0,exposure:.97,
-  grade:{slope:[1,1,1],power:1.40,sat:1.17}},
+ morning:{relief:'relief',land:'morning',sun:MORNING,air:{height:35.7,mie:2.65,power:4.7,filter:[.68,.928,1.13]},
+  sunTint:[1.025,1.012,.975],skyTint:[.992,1.027,1.044],glowTint:[1,1,1],glow:[1.1,1.04,.95],disc:1,
+  haze:[.3,.397,.54],hazeSun:[.91,.956,1.02],thick:1.58,mist:.000019,shaft:[.352,.337,.30],
+  clouds:{sun:[1.34,1.28,1.18],sky:[.30,.37,.47],base:[.17,.22,.30],far:[.56,.78,1.02],cover:.382},dusk:0,exposure:1.01,
+  grade:{slope:[1,1,.997],power:1.455,sat:1.096}},
  golden:{relief:'evening',land:'evening',sun:EVENING,air:{height:11,mie:3.5,power:13,filter:[.72,.95,1.22]},
-  sunTint:[1.13,.95,.70],skyTint:[.90,.95,1.06],glowTint:[1,1,1],glow:[1.3,1.0,.62],disc:1.1,
+  sunTint:[1.105,.962,.79],skyTint:[.90,.95,1.06],glowTint:[1,1,1],glow:[1.3,1.0,.62],disc:1.1,
   haze:[.31,.41,.55],hazeSun:[1.40,1.12,.74],thick:2.4,mist:.00012,shaft:[.72,.56,.36],
   clouds:{sun:[1.62,1.08,.64],sky:[.24,.26,.36],base:[.21,.19,.24],far:[.72,.68,.66],cover:.46},dusk:.16,exposure:1.06,
-  grade:{slope:[1.02,1,.98],power:1.42,sat:1.2}},
+  grade:{slope:[1.02,1,.98],power:1.46,sat:1.13}},
  dusk:{relief:'evening',land:'evening',sun:EVENING,air:{height:-2.6,mie:5,power:80,filter:[.14,.66,1.0],low:[1.05,.84,.62]},
   sunTint:[.150,.070,.052],skyTint:[.74,.72,.73],glowTint:[.16,.15,.24],glow:[.62,.24,.10],disc:0,
   haze:[.17,.25,.38],hazeSun:[.26,.14,.10],thick:2.2,mist:.00016,shaft:[0,0,0],

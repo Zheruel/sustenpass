@@ -59,15 +59,20 @@ function person(){
 }
 /** Fewer triangles for far away: corners that share a cell become one. */
 export function thin(g,cell){
- const p=g.attributes.position,c=g.attributes.color,map=new Map(),pos=[],col=[],idx=[],n=[]
+ const {position:p,color:c,part}=g.attributes,map=new Map(),pos=[],col=[],idx=[],n=[],joints=[]
  const id=i=>{
-  const k=[Math.round(p.getX(i)/cell),Math.round(p.getY(i)/cell),Math.round(p.getZ(i)/cell),c.getX(i).toFixed(1),c.getY(i).toFixed(1)].join()
-  let v=map.get(k);if(v===undefined){map.set(k,v=pos.length/3);pos.push(0,0,0);col.push(c.getX(i),c.getY(i),c.getZ(i));n.push(0)}
+  const k=[Math.round(p.getX(i)/cell),Math.round(p.getY(i)/cell),Math.round(p.getZ(i)/cell),c.getX(i).toFixed(1),c.getY(i).toFixed(1),part?.getX(i)].join()
+  let v=map.get(k);if(v===undefined){
+    map.set(k,v=pos.length/3);pos.push(0,0,0);col.push(c.getX(i),c.getY(i),c.getZ(i));n.push(0)
+    if(part)joints.push(part.getX(i))
+  }
   pos[v*3]+=p.getX(i);pos[v*3+1]+=p.getY(i);pos[v*3+2]+=p.getZ(i);n[v]++;return v
  }
  for(let i=0;i<p.count;i+=3){const a=id(i),b=id(i+1),d=id(i+2);if(a!==b&&b!==d&&a!==d)idx.push(a,b,d)}
  for(let i=0;i<pos.length;i++)pos[i]/=n[i/3|0]
- const o=new T.BufferGeometry();o.setAttribute('position',new T.Float32BufferAttribute(pos,3));o.setAttribute('color',new T.Float32BufferAttribute(col,3));o.setIndex(idx);o.computeVertexNormals();o.computeBoundingSphere();return o
+ const o=new T.BufferGeometry();o.setAttribute('position',new T.Float32BufferAttribute(pos,3));o.setAttribute('color',new T.Float32BufferAttribute(col,3))
+ if(part)o.setAttribute('part',new T.Float32BufferAttribute(joints,1))
+ o.setIndex(idx);o.computeVertexNormals();o.computeBoundingSphere();return o
 }
 const vertex=`
  attribute vec3 color;attribute vec4 iCoat,iLegs,iLook,iMore;

@@ -13,13 +13,19 @@ export const pcmCentre=[26,775,-557],pcmRot=[-.15,-.037,0]
 export const clockCentre=[-1.6,878,-767],clockTilt=-.191
 const topLeather=[.173,.178,.189]
 const highlight=[.316,.337,.369], trim=[.282,.298,.314]
-const padCurve=cubic([
+const padProfile=cubic([
   [-702,821,-587],[-668,826,-566],[-586,832,-549],[-566,835,-544],
   [-546,849,-533],[-504,868,-516],[-452,884,-502],[-393,896,-487],[-339,900,-484],
   [-284,897,-487],[-223,887,-496],[-172,873,-508],[-119,855,-525],[-87,844,-532],
   [-45,841,-534],[54,840,-537],[196,839,-538],[390,838,-541],[519,836,-548],
   [607,832,-557],[704,820,-590]
 ])
+// Lift the stitched eyebrow over the instruments. The return underneath
+// must clear the line from the driver's eyes to the 4–6k portion of the dial.
+function padCurve(x){
+ const [y,z]=padProfile(x),rise=15.8*smooth(220,95,Math.abs(x+341))
+ return [y+rise,z-.38*rise]
+}
 const screenEdge=x=>-957+268*(x/700)**2
 // A single sewn upper crash pad. The brow is a controlled loft into the
 // windscreen defroster and backs onto a deep shadow return, not a flat cap.
@@ -207,10 +213,19 @@ function switches(kit){
 }
 function chrono(kit){
  const c=project(clockCentre,[clockTilt,0,0])
- kit.patch(HIDE,topLeather,34,11,(u,v)=>{
-    const a=u*Math.PI,r=41.72+3.33*Math.sin(Math.PI*v)
-    return c(r*Math.cos(a),r*Math.sin(a)-12-v*v*18,-83*v-5.3-7.*Math.cos(a)**2)
- })
+ // Recessed stopwatch under a leather hood with a radiused return.
+ const hood=(u,v,d=0)=>{
+    const a=u*Math.PI,r=44+4*Math.sin(Math.PI*v)+d
+    return c(r*Math.cos(a),r*Math.sin(a)-3-16*v*v,9-82*v-17*Math.cos(a)**2)
+ }
+ kit.patch(HIDE,topLeather,44,12,hood)
+ kit.patch(VINYL,deep,44,10,(u,v)=>hood(u,v,-6))
+ kit.patch(HIDE,anthracite,44,5,(u,v)=>add(hood(u,0,-6*v),[0,0,1.9*Math.sin(v*Math.PI)]))
+ for(const s of sides){
+   const base=(u,v)=>add(hood(s>0?0:1,u),[12*s*v*v,-38*v,7*v])
+   kit.patch(HIDE,topLeather,12,8,base)
+   kit.patch(VINYL,deep,8,8,(u,v)=>plus(base(0,v),c(0,-3-35*v,-12),u))
+ }
  revolve(kit,VINYL,black,[[.01,-32],[31,-29],[35,-24],[35,-3],[33,2],[31,2],[28,-2],[.02,-4]],c,53)
  revolve(kit,SATIN,gunmetal,[[30,-2],[33,2],[32.2,3.8],[31.2,4.32],[29,3.84],[28,2.93],[27,-1]],c,54)
  revolve(kit,PIANO,deep,[[.1,-1.7],[26,-1],[27,2],[28,2],[28,-4]],c,50)

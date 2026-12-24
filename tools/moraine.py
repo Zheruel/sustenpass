@@ -118,6 +118,8 @@ for i,j,u,v,r in needed:
  cell=a[j+z0:j+z1,i+x0:i+x1,3]
  cell[:]=np.minimum(cell,255*smooth(.55*r,1.54*r+.87,np.hypot(X-u,Z-v)))
 print(a.shape,len(needed))
+from foundations import foundations
+foundations(a,json.loads((ROOT/'buildings.json').read_text()))
 Image.fromarray(a).save(ROOT/'details.png',compress_level=6)
 
 # Additional cliff behind a snow cut or a short retaining wall, sampled

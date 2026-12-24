@@ -27,7 +27,7 @@ def spot(kind,s,l,a=0,w=1,d=1,extra=0):
 # Outdoor objects are specified in road stations and offsets. All face away from the carriageway.
 for s,l,ang,i in [(327,8.35,.057,2),(370,7.7,.065,1),(427,-8.7,.12,3),(478,-7.75,.083,0),(11000,8.7,1.57,2),(11007,8.8,-1.57,3),(11015,8.7,-1.57,1),(11018,8.7,1.57,0),(15994,9.3,1.57,0),(15997,9.4,-1.57,2),(15986,9.4,1.57,1)]:
  spot('car',s,l,ang,1.81,4.33,i)
-for kind,s,l in [('logs',296,10.4),('garden',331,13),('trailer',359,9.18),('bench',362,-6),('laundry',367,11),('bin',375,-5.7),('mail',386,-5.9),('bike',393,5.7),('fountain',436,-8.8),('bench',440,-8.7),('garden',464,-8.1),('mail',485,-6),('logs',525,9),('trailer',614,-7),('terrace',10979,12.58),('bike',10976,12.21),('terrace',10982,12.43),('bench',16018,10)]:
+for kind,s,l in [('logs',296,10.4),('garden',331,13),('trailer',359,9.18),('bench',362,-6),('laundry',367,11),('bin',375,-5.7),('mail',386,-5.9),('bike',393,5.7),('fountain',436,-8.8),('bench',440,-8.7),('garden',464,-8.1),('mail',485,-6),('logs',525,9),('trailer',614,-7),('terrace',10979,12.58),('bike',10976,12.21),('terrace',10982,12.43),('bench',16021,8.52)]:
  spot(kind,s,l,0,1.4,2.4)
 (ROOT/'yards.json').write_text(json.dumps([walls,places],separators=(',',':')))
 

@@ -9,10 +9,12 @@ import {assembly} from './curves.js'
 import {sidePanels} from './flanks.js'
 import {frontDeck} from './bonnet.js'
 import {bumper} from './front.js'
+import {springs} from './upright.js'
 
 export function coachwork(p,g,ext,stage){
  const {panel,glass,finish}=assembly()
  sidePanels(panel,glass)
+ springs(panel)
  frontDeck(panel)
  bumper(panel,glass)
  greenhouse(panel,glass)

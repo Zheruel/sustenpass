@@ -1,8 +1,6 @@
-import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,
-   blue,white,ink,black,silver,sides,tau,plus,normalize,cross} from '../model.js'
-import {add,mult} from '../graphics.js'
-import {mix,smooth,clamp} from '../route.js'
-import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded,edgePath,ribbon,bezier,fillets,mould} from './curves.js'
+import {PAINT,BLACK,RUBBER,METAL,CARBON,ALLOY,blue,ink,black,sides} from '../model.js'
+import {mix} from '../route.js'
+import {cubic,steel,deep,fillets,mould} from './curves.js'
 
 const alloy=[.159,.169,.185],matte=[.199,.204,.221]
 // Inverted aerofoil, with spanwise sweep. Go around the entire section
@@ -18,9 +16,9 @@ export function blade(x,v){
  const [t,y]=rib(v)
  const lead=1830-116*a,trail=2112-107*a
  const z=mix(lead,trail,t)
- const base=1078+24*t-19*a-6*Math.sin(Math.PI*t)
+ const base=1080+30*t-28*a-7*Math.sin(Math.PI*t)
  const w=700-17*t+6*a*(1-t)+4*a
- return [f*w,base+y,z]
+ return [f*w,base+1.34*y,z]
 }
 function plate(body,s){
  const outline=fillets([
@@ -29,7 +27,13 @@ function plate(body,s){
    [1798,975,24],[1653,983,22]
  ],6)
  const at=(z,y,d)=>[s*(714-(z-1631)*.067-(y-990)*.027+d),y,z]
- mould(body,45,[.125,.127,.135],outline,at,6,[],2)
+ mould(body,CARBON,[.126,.133,.146],outline,at,6,[],1.45)
+ // Flush countersunk fixings either side of the aerofoil spar.
+ for(const [z,y] of [[1754,1057],[1887,1061],[1958,1072]]){
+   body.shell(BLACK,ink,at(z,y,5),at(z,y,6.6),7.4,6.9,14)
+   body.shell(METAL,steel,at(z,y,6.6),at(z,y,7.4),5.6,4.7,14)
+   body.shell(BLACK,deep,at(z,y,7.4),at(z,y,7.7),2.3,2.3,6)
+ }
 }
 function mount(body,s){
  const outer=fillets([
@@ -42,13 +46,21 @@ function mount(body,s){
  const hole=fillets([[1584,963,9],[1696,1096,18],[1718,1110,14],[1757,1110,9],[1628,953,8]],5)
  const x=472
  const at=(z,y,d)=>[s*(x+d),y,z]
- mould(body,45,[.115,.117,.125],outer,at,12,[hole],1.7)
+ mould(body,45,[.213,.216,.224],outer,at,14,[hole],2.2)
+ // Twin milled adjustment slots and socket bolts on the outer face.
+ for(const z of [1839,1963]){
+   const y=z===1839?1126:1116
+   const socket=fillets([[-10,-4,4],[7,-4,4],[10,4,4],[-7,4,4]],4)
+   mould(body,BLACK,deep,socket,(u,v,d)=>at(z+u,y+v,d+14),1)
+   body.shell(ALLOY,steel,at(z,y,15),at(z,y,17),5.5,5,12)
+   body.shell(BLACK,ink,at(z,y,17),at(z,y,17.4),2.65,2.65,6)
+ }
  // Gasket into the upper edge of the rear lid.
  const shape=fillets([[1518,958,4],[1521,967,5],[1725,910,3],[1726,897,4]],3)
  mould(body,RUBBER,ink,shape,(z,y,d)=>[s*(466+d),y,z],25)
  // Mounting feet, aluminium brackets and socket-head screws through
  // both webs. The lower surface of the main plane is uninterrupted.
- const plateY=z=>1078+.062*(z-1870)
+ const plateY=z=>1081+.076*(z-1870)
  for(const z of [1836,1971]){
    const y=plateY(z)
    body.solid(BLACK,ink,[s*477,y,z],[53,9,65],[-.077,0,0],4,2)
