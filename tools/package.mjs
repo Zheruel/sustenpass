@@ -1,13 +1,14 @@
 import {readFileSync,writeFileSync,mkdirSync,rmSync,readdirSync,statSync,copyFileSync} from 'node:fs'
 import {gzipSync} from 'node:zlib'
 import {upgrades,divisor} from '../src/world/detail.js'
+import {packDirectory} from '../src/world/payload.js'
 import sharp from 'sharp'
 import {encode} from '../src/world/encode.js'
 import {pack,packLand,surfaceKTX} from './pack-assets.mjs'
 import {Script} from 'node:vm'
 import {join,basename} from 'node:path'
 
-const root='dist',packs=join(root,'packs')
+const root='dist',packs=join(root,packDirectory)
 mkdirSync(packs,{recursive:true})
 const html=join(root,'index.html')
 let markup=readFileSync(html,'utf8').replace('type="module"','defer').replaceAll(' crossorigin','')

@@ -1,4 +1,4 @@
-import {unpack} from './world/payload.js'
+import {packDirectory,unpack} from './world/payload.js'
 import {unpackLand} from './world/mesh-stream.js'
 // A sandboxed iframe without allow-same-origin has an opaque origin. It cannot
 // use fetch or upload cross-origin HTML images to WebGL without server CORS.
@@ -16,7 +16,7 @@ function encoded(path){
   resolver.set(path,value=>{done();resolve(value)})
   node.onerror=()=>{done();reject(new Error('Cannot open '+path))}
   node.charset='utf-8'
-  node.src=base+'packs/'+path.split('/').pop()+'.js'
+  node.src=base+packDirectory+'/'+path.split('/').pop()+'.js'
   document.head.appendChild(node)
  })
 }

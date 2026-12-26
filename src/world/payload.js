@@ -1,3 +1,7 @@
+// Change this directory when the on-disk encoding changes. Returning
+// players may still have the original base64 scripts in their HTTP cache.
+export const packDirectory='packs-v2'
+
 // Seven bits per UTF-8 byte in a double-quoted classic script. Escape
 // unsafe characters together with the next group into a two-byte scalar.
 export const reserved=[0,10,13,34,92,60]
