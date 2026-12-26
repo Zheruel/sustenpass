@@ -65,7 +65,8 @@ export const gearbox={
   if(!input.pilot&&!(input.analogPedals??input.analog)&&this.gear>0)[gas,stop]=this.feet(gas,stop,dt)
   else{this.footGas=gas;this.footBrake=stop}
   this.throttle=damp(this.throttle,gas,gas>this.throttle?22:35,dt)
-  this.brake=damp(this.brake,stop,stop>this.brake?30:22,dt)
+  const trail=!input.pilot&&gas<.1?smooth(2,9,Math.abs(this.ay))*(1-smooth(.2,.8,this.brake)):0
+  this.brake=damp(this.brake,stop,stop>this.brake?30:22-5*trail,dt)
   this.hand=damp(this.hand,input.handbrake?1:0,28,dt)
   this.sport=Math.max(0,this.sport-dt)
   this.press=gas>.7?this.press+dt:0

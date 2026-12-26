@@ -27,6 +27,19 @@ export const cutShader=`
       // frays the lines of the map, which are a centimetre wide.
       vec2 gx=dFdx(vUV),gy=dFdy(vUV),p=vUV+g.xy*fine*vec2(.00045,.0009);
       m=textureGrad(crag,p,gx,gy).rgb;k=textureGrad(cragT,p,gx,gy).rgb;
+      // Trace a short ray into the measured joint mask. The deep, dark
+      // split shifts behind its lip when seen obliquely from the road.
+      if(fine>.01){
+        float depth=1.-m.b;
+        vec2 shift=vec2(dot(e,T),-dot(e,B))*vec2(.0021,.0042)*fine/max(.38,dot(n,e));
+        vec2 at=p-shift*depth;
+        vec3 behind=textureGrad(crag,at,gx,gy).rgb;
+        float keep=smoothstep(.06,.64,depth);
+        m=mix(m,behind,keep);
+        k=mix(k,textureGrad(cragT,at,gx,gy).rgb,keep);
+        float high=textureGrad(crag,at+vec2(dot(sun,T),-dot(sun,B))*vec2(.004,.008),gx,gy).b;
+        value*=1.-.39*fine*keep*smoothstep(.08,.49,high-m.b);
+      }
       vec2 o=(m.xy*2.-1.)*1.06;normal=normalize(T*o.x+B*o.y+n*sqrt(max(.05,1.-dot(o,o))));
       q=p*vec2(24.,-12.);
     }else{
@@ -54,6 +67,12 @@ export const cutShader=`
     float seep=.4*smoothstep(.8,1.,big*.75+.45*stain*(.5+mid));
     float low=smoothstep(1980.,1500.,vP.y),moss=smoothstep(.55,.95,normal.y+.55*(1.-m.b)+.35*seep+.7*(mid-.5))*low;
     base=mix(base,vec3(.175,.205,.115)*(.55+1.3*value),moss*.68);
+    // Iron follows drainage seams. Ochre crusts prefer sheltered ledges.
+    float oxideSeam=nz(vP.xz*vec2(4.2,3.8)+vP.y*.18+mid*.49);
+    float oxide=smoothstep(.57,.84,oxideSeam+.17*stain)*smoothstep(.27,.75,streak);
+    float crust=smoothstep(.61,.76,spot+.24*(mid-.37)+.15*normal.y)*(1.-seep);
+    base*=mix(vec3(1.),vec3(1.13,.91,.72),oxide*.67);
+    base=mix(base,vec3(.59,.538,.31)*(.57+.69*value),crust*.27);
     // Turf hangs over the edge and sits on every ledge that holds some earth.
     vec3 leafy=texture(soil,vec3(vP.xz*.6+vP.y*vec2(.24,-.32),0.)).rgb;float leaf=dot(leafy,vec3(.31,.52,.17))/max(.05,dot(textureLod(soil,vec3(.5,.5,0.),10.).rgb,vec3(.31,.52,.17)));
     float ledge=smoothstep(.55,.72,normal.y+.35*(mid-.5)+.3*(big-.5))*smoothstep(.46,.64,big+.25*(leaf-1.));
@@ -67,10 +86,13 @@ export const cutShader=`
     base*=mix(vec3(1.),vec3(.88,.96,1.05),smoothstep(1650.,2110.,vP.y));
     leaf*=.35+.8*nz(vP.xz*3.1+vP.y*2.3)+.5*nz(vP.xz*8.7+vP.y*7.1);
     base=mix(base,mix(vec3(.19,.235,.115),vec3(.235,.245,.14),big)*(.30+.72*leaf),turf);
+    float rootBand=turf*(1.-turf)*4.*low;
+    base=mix(base,leafy*vec3(.61,.64,.44),.29*rootBand);
     ao*=mix(.27+.73*m.b,1.,turf*.7);base*=.66+.34*ao;
     soak=seep*(.6+.4*smoothstep(1300.,1900.,vP.y))*(1.-turf);
     base*=1.-.35*soak;normal=normalize(mix(normal,n,soak*.35+turf*.5));
     if(style==8.)base*=vC.x*(.72+.28*vC.y);
+    foliation(vP,d,(1.-turf)*.92,base,normal);
     // Grit and spray along the foot.
     float foot=1.-smoothstep(.05,1.1,tall+.5*(mid-.5));
     base=mix(base,base*vec3(.8,.77,.73),foot*.94);

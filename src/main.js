@@ -1,10 +1,12 @@
+import {streamDecoder} from './assets.js'
+import payload from './world/payload.js?raw'
+import {compress} from './world/compress.js'
 import {festival} from './world/fest.js'
 import './style.css'
 import {Controls} from './controls.js'
 import {reflections} from './reflections.js'
 import {Sound} from './audio.js'
 import {Stage,collectAssets} from './graphics.js'
-import {keep} from './assets.js'
 import {mountains} from './terrain.js'
 import {scree} from './stones.js'
 import {groundCover} from './verge.js'
@@ -62,17 +64,16 @@ async function start(){
   }
   mark('module')
   const assets=await collectAssets(stage.renderer,x=>meter(.04+x*.54))
-  // The evening is shown much later, perhaps without a connection.
-  const evening=keep('evening')
   mark('assets')
   stage.init(assets)
-  const skies=stage.moods.ahead()
   road=assets.road
+  const pace=loadPace(road)
   mountains(stage,assets.data)
   mark('mountains')
   await checkpoint(.62)
-  roadway(stage,assets.data)
+  roadway(stage,assets.data,(await pace).line)
   mark('roadway')
+  const landscape=stage.renderer.compileAsync(stage.scene,stage.camera)
   await checkpoint(.69)
   furniture(stage,assets.data)
   settlements(stage,assets.data)
@@ -94,12 +95,11 @@ async function start(){
   delete assets.data.vehicle
   mark('car')
   await checkpoint(.885)
-  game=new Game({stage,road,c,pilot,car,audio,inputs,data:assets.data,pace:await loadPace(road)})
+  game=new Game({stage,road,c,pilot,car,audio,inputs,data:assets.data,pace:await pace})
   rehearse(stage)
   game.jump(STATIONS[0])
   const ready=stage.renderer.compileAsync(car.root,stage.camera,stage.scene)
-  await Promise.all([worldCompiled,ready])
-  await Promise.all([evening,skies])
+  await Promise.all([landscape,worldCompiled,ready])
   mark('programs')
   await checkpoint(.949)
   enabled=true
@@ -125,7 +125,14 @@ async function start(){
   meter(1)
   mark('frame')
   game.reveal()
-  requestAnimationFrame(()=>mark('shown'))
+  requestAnimationFrame(()=>{
+    mark('shown')
+    streamDecoder(payload)
+    audio.recordings()
+    stage.detail=assets.detail(stage)
+    compress(stage)
+    stage.ortho.prefetch(c.s,c.direction,c.u)
+  })
   requestAnimationFrame(tick)
 }
 /** The loading screen, with something to say. */
@@ -135,6 +142,6 @@ function sorry(text){
 }
 el('drive').addEventListener('webglcontextlost',e=>{e.preventDefault();sorry('The graphics stopped. Click to load the road again.')})
 // A valley takes a while on a slow line. Say so, once it does.
-const patience=setTimeout(()=>{const foot=document.querySelector('#load .foot');if(foot)foot.textContent='The whole valley is about 200 MB. Still loading.'},7000)
+const patience=setTimeout(()=>{const foot=document.querySelector('#load .foot');if(foot)foot.textContent='Preparing the road. Finer scenery loads as you drive.'},7000)
 start().catch(e=>{console.error(e);sorry('Loading failed. Click to try again.  ·  '+e.message)}).finally(()=>clearTimeout(patience))
 

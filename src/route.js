@@ -3,6 +3,8 @@ export const mix=(a,b,t)=>a+(b-a)*t
 export const smooth=(a,b,x)=>{const u=clamp((x-a)/(b-a),0,1);return u*u*(3-2*u)}
 export const damp=(a,b,rate,dt)=>mix(a,b,1-Math.exp(-rate*dt))
 export const angle=a=>a-Math.round(a/(2*Math.PI))*Math.PI*2
+// Shared by the deck mesh and suspension contact patches.
+export const heaveAt=(s,l,tunnel)=>tunnel?0:.0021*Math.sin(.53*s+.41*l)*Math.sin(.067*s-.7)*smooth(.2,1.3,Math.abs(l))
 export const STATIONS=[241,11762,14798,15705]
 export const SUMMIT=16101
 // Paired village signs for each approach, also read by the dashboard.

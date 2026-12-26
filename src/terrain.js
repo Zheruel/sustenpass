@@ -7,11 +7,15 @@ import {Ground} from './world/ground.js'
 import {terrainShader,reflectedLand} from './world/land.js'
 import {tones} from './world/tone.js'
 import {meadow} from './world/meadow.js'
+import {refineRidge} from './world/ridges.js'
+import {visibility} from './world/visibility.js'
+import {surveyPages} from './world/pages.js'
+import {terrainStream} from './world/terrain-stream.js'
 import {Ortho} from './world/ortho.js'
 
 /** Keep the surface scans and local relief in one texture unit. */
 function soils(stage){
- const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony','strata','talus'],layers=names.length,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
+ const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony','strata','talus','outcrops'],layers=names.length,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
  const c=canvas.getContext('2d',{willReadFrequently:true})
  const pixels=k=>{c.drawImage(stage.u[k].value.image,0,0,n,n);return c.getImageData(0,0,n,n).data}
  names.forEach((k,i)=>{if(k)data.set(pixels(k),i*n*n*4)})
@@ -30,16 +34,17 @@ function soils(stage){
 export function mountains(stage,data){
  const world=stage.world=new Ground(stage.road),near=[]
  soils(stage)
+ surveyPages(stage)
  stage.ortho=new Ortho(stage)
  for(const k in data)if(k.startsWith('survey')){stage.ortho.add(data[k]);delete data[k]}
- // Never fetched before the first picture stands.
- setTimeout(()=>stage.ortho.load(['survey2','survey3','survey4','survey5']),1500)
+ // High resolution tiles are fetched along the road, in either direction.
  meadow.prepare(stage)
  const material=shader(tones(stage),terrainShader,undefined,{side:T.FrontSide})
  const reflection=shader(tones(stage),reflectedLand,undefined,{side:T.FrontSide})
- const group=new T.Group()
+ const group=new T.Group(),tiles=[]
+ stage.ridgeVertices=0
  const levels=new DataView(data.levels)
- const mids=new DataView(data.mids),pairs=[],nearby=[]
+ const mids=data.mids&&new DataView(data.mids),stream=mids?null:terrainStream(stage),pairs=[],nearby=[]
  let secondaryOffset=0,midOffset=0
  stage.scene.add(group)
  const streams=world.streams=new Streams(data.streams)
@@ -87,8 +92,12 @@ export function mountains(stage,data){
     g.setIndex(new T.BufferAttribute(new Uint16Array(buf,offset,triangles*3),1))
     fitApproaches(stage.road,x,z,size,a,bays,n,g.index.array)
     offset+=triangles*6
+    if(size>=2048)stage.ridgeVertices+=refineRidge(g)
     g.computeBoundingSphere()
     const m=new T.Mesh(g,material)
+    g.computeBoundingBox()
+    const tile={full:m,box:g.boundingBox.clone().expandByScalar(2)}
+    tiles.push(tile)
     m.userData.land=true;world.add(m,x,z,size)
     if(size<2000)near.push(m)
     // Share attributes between both meshes. Keep the primary survey intact.
@@ -96,6 +105,7 @@ export function mountains(stage,data){
     for(const name in g.attributes)coarse.setAttribute(name,g.attributes[name])
     const faces=levels.getUint32(secondaryOffset,true)
     coarse.setIndex(new T.BufferAttribute(new Uint16Array(data.levels,secondaryOffset+8,faces*3),1))
+    const error=levels.getFloat32(secondaryOffset+4,true)
     secondaryOffset+=8+faces*6
     coarse.boundingSphere=g.boundingSphere
     const proxy=new T.Mesh(coarse,reflection)
@@ -104,13 +114,18 @@ export function mountains(stage,data){
     if(size===256)m.layers.enable(1)
     if(size<2000){
       // From some hundred metres on, a third of the triangles say the same.
-      const far=new T.BufferGeometry(),k=mids.getUint32(midOffset,true)*3
+      const far=new T.BufferGeometry()
       for(const name in g.attributes)far.setAttribute(name,g.attributes[name])
-      far.setIndex(new T.BufferAttribute(new Uint16Array(data.mids.slice(midOffset+4,midOffset+4+k*2)),1));midOffset+=4+k*2;far.boundingSphere=g.boundingSphere
+      if(mids){
+       const k=mids.getUint32(midOffset,true)*3
+       far.setIndex(new T.BufferAttribute(new Uint16Array(data.mids,midOffset+4,k),1));midOffset+=4+k*2
+      }else stream.add(x,far)
+      far.boundingSphere=g.boundingSphere
       // Layer 3 is visible in the rear-view mirror. Leave this mesh on
       // layer 0 so it never renders over its own reflection proxy.
-      const f=new T.Mesh(far,material);f.userData.land=true;f.renderOrder=8;f.visible=false;group.add(f)
-      pairs.push([m,f,g.boundingSphere.center,g.boundingSphere.radius+(size===256?300:760)])
+      const f=new T.Mesh(mids?far:coarse,material);f.userData.land=true;f.userData.landProxy=true;f.renderOrder=8;f.visible=false;group.add(f)
+      tile.lod=f
+      pairs.push({full:m,mid:f,far,coarse,box:tile.box,range:size===256?185:465,error})
       if(size===256){
         if(!g.boundingBox)g.computeBoundingBox()
         nearby.push([proxy,coarse,far,g,g.boundingBox])
@@ -123,17 +138,32 @@ export function mountains(stage,data){
   delete data[key]
  }
  group.updateMatrixWorld(true)
- world.obstacles(data);
- (stage.alive||=[]).push((dt,c)=>{
+ world.obstacles(data)
+ stage.cullLand=visibility(stage,tiles)
+ ;(stage.alive||=[]).push((dt,c)=>{
   world.prepare(c.x,c.z)
+  stream?.stream(c)
   const eye=stage.camera.position
-  for(const [m,f,at,r] of pairs)m.visible=!(f.visible=eye.distanceToSquared(at)>r*r)
+  // The actual distance to the box keeps detailed ground under the car
+  // without drawing a full tile through the mountainside across the gorge.
+  const pixels=stage.optics.main.height*stage.camera.projectionMatrix.elements[5]*.5
+  for(const tile of pairs){
+    const {full,mid,far,coarse,box,range,error}=tile
+    const distance=box.distanceToPoint(eye)
+    const threshold=range*(stage.thrift?.76:1)*Math.max(.78,Math.min(1.7,pixels/1150))
+    full.visible=!(mid.visible=distance>threshold*(mid.visible?.92:1))
+    if(!mid.visible)continue
+    // levels.bin carries the simplifier's error in metres. Only use the
+    // proxy where that error projects to about a pixel, with hysteresis.
+    const limit=stage.thrift?2.4:1.55
+    mid.geometry=!far.index||distance>720&&error*pixels<distance*limit*(mid.geometry===coarse?1.18:1)?coarse:far
+  }
   // The lowest level can bridge the cut between a pavement and its
   // uphill terrace, burying the garages in the rear-view mirror.
   for(const [proxy,coarse,far,full,{min,max}] of nearby){
     const dx=Math.max(0,min.x-c.x,c.x-max.x),dz=Math.max(0,min.z-c.z,c.z-max.z)
     const d2=dx*dx+dz*dz
-    proxy.geometry=d2<39*39?full:d2<126*126?far:coarse
+    proxy.geometry=d2<39*39?full:d2<126*126&&far.index?far:coarse
   }
  })
  meadow.build(stage,near)

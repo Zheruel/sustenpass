@@ -45,6 +45,18 @@ export function mirrorSubset(source,side){
 export function mirrorForeground(stage,target){
  const render=stage.renderer,colour=new T.Color(),look=new T.Vector3(),saved=new T.Vector4()
  const frustum=new T.Frustum(),clip=new T.Matrix4(),pane=new T.Sphere()
+ // The mirror atlas uses alpha as coverage. It must not inherit the
+ // negative motion tag or project the driver's screen into the rear view.
+ // Keep the live paint, damage and wing flex uniforms shared with the GT3.
+ const materials=new Map()
+ function foreground(source){
+  if(!materials.has(source)){
+   const {vertexShader,fragmentShader,side,uniforms}=source
+   materials.set(source,new T.ShaderMaterial({vertexShader,fragmentShader,side,
+    defines:{MIRROR_FOREGROUND:1},uniforms:{...uniforms,screenWeight:{value:0}}}))
+  }
+  return materials.get(source)
+ }
  const panes=[0,-1,1].map(side=>{
    const scene=new T.Scene(),v=mirrorView(side)
    const cam=new T.PerspectiveCamera(),near=.038,far=5
@@ -52,7 +64,7 @@ export function mirrorForeground(stage,target){
    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
    const parts=(side?['body']:['body','seats']).map(name=>{
      const source=stage.body.getObjectByName(name)
-     const mesh=new T.Mesh(mirrorSubset(source.geometry,side),source.material)
+     const mesh=new T.Mesh(mirrorSubset(source.geometry,side),foreground(source.material))
      mesh.matrixAutoUpdate=false
      scene.add(mesh)
      return [mesh,source]

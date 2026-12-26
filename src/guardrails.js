@@ -245,15 +245,15 @@ export const galvanized=`
     float age=.853+.165*patina+.061*flow+.34*grit+.076*streak;
     vec3 alloy=base*age*mix(vec3(1.),vec3(.78,.716,.628),smoothstep(.35,.894,wear+grit*.54));
     vec3 earth=skyLight(vec3(.316,.314,.311))+.071*sunTone()*vis;
-    vec3 up=mix(skyLight(vec3(.71,.77,.838)),skyColour(r),.17+.12*rain);
+    vec3 up=mix(skyLight(vec3(.71,.77,.838)),skyColour(r),.17);
     vec3 horizon=mix(earth,up,smoothstep(-.19,.47,r.y));
-    float reflectivity=.49+.24*grazing+.091*rain;
+    float reflectivity=.49+.24*grazing;
     vec3 scatter=lit(alloy*.668,normal,vis,.94);
     scatter=mix(scatter,vec3(dot(scatter,vec3(.29,.55,.16))),.44*(1.-sat(normal.y)));
     col=mix(scatter,horizon*alloy*(.68+.46*vis),reflectivity);
     col+=sunTone()*vis*(.227*pow(sat(dot(r,sun)),23.)+.318*pow(sat(dot(r,sun)),181.));
     col+=skyLight(vec3(.064,.07,.077))*grazing*(.5+.5*vis);
-    col*=shadow*(1.-.112*wear)*(1.-rain*.07);
+    col*=shadow*(1.-.112*wear);
 `
 
 export const timberPost=`

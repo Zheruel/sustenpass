@@ -6,7 +6,7 @@ import {Herd} from './herd.js'
 import {Aloft} from './aloft.js'
 import {wild} from './wild.js'
 
-// A village on a holiday: a few flags, a tent, lamps at dusk and a handful of
+// A village on a holiday: a few flags, a tent, lamps and a handful of
 // people, in Gadmen, at Steingletscher and on the pass. All of it on open
 // ground well away from the road. Nothing on it, over it or right beside it.
 const FLAG=8,GROUP=15
@@ -113,7 +113,7 @@ const puffF=common+`
  void main(){
   float r=length(vUV),n=fb(vUV*2.3+vS)*.65+fb(vUV*5.1-vS)*.35,a=smoothstep(1.,.15,r+.75*(n-.5))*vA*.46;
   if(a<.004)discard;
-  vec3 c=vec3(.74,.76,.8)*(skyTone(.8)+sunTone()*cloudShade(vP)*(.34+.3*n)*(1.-nightfall));
+  vec3 c=vec3(.74,.76,.8)*(skyTone(.8)+sunTone()*cloudShade(vP)*(.34+.3*n));
   gl_FragColor=vec4(fogged(c,vP,length(cameraPosition-vP)),a);
  }`
 function smoke(stage){

@@ -13,6 +13,8 @@ export function driverSound(car,view,elapsed,last,water=.0,muted=false){
  Object.assign(last,{
    rpm:car.rpm,gas:Math.max(car.gasLoad||0,(car.blip||0)*.95),throttle:car.throttle,speed:Math.abs(car.u),brake:car.brake,slip:(car.skid||0)*(1-flying),
    rough:Math.max(surface,car.rough||0)*(1-flying),grass:+(under==='grass'),snow:under==='snow'?1:car.snow||0,
+   frontScrub:(car.scrubF||0)*(1-flying),rearScrub:(car.scrubR||0)*(1-flying),tyrePan:car.tyrePan||0,
+   returnL:car.returnL??80,returnR:car.returnR??80,
    flying,boostAir:0,landing:car.landing?.serial||0,hard:car.landing?.hard||0,
    impact:car.impact,scrape:car.scrape||0,shift:car.shiftSerial??car.shift?.serial,gear:car.gear,
    rpmFrom:car.shift?.rpmFrom,rpmTo:car.shift?.rpmTo,pop:car.pop||0,
@@ -22,7 +24,7 @@ export function driverSound(car,view,elapsed,last,water=.0,muted=false){
    bank:p.left===5||p.right===5?1:0,edge:clamp(car.lateral*car.direction,-1,1),
    grip:Math.max(smooth(.014,.067,Math.abs(car.slip||0)),smooth(3,10,Math.abs(car.ay||0))),
    jolt:Math.abs(car.jolt||0),tunnel,stone:rock,trees:forest,wide:p.tunnel?3.77:p.width+.27,
-   lateral:car.lateral*car.direction,left:(car.direction>0?highL:highR)?1.16:.32,right:(car.direction>0?highR:highL)?1.16:.32,water,rain:car.wetGrip<1?(1-car.wetGrip)*5:0,mute:muted?1:0
+   lateral:car.lateral*car.direction,left:(car.direction>0?highL:highR)?1.16:.32,right:(car.direction>0?highR:highL)?1.16:.32,water,mute:muted?1:0
  })
  return last
 }

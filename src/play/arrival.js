@@ -29,7 +29,7 @@ export class Arrival{
     const {g,data}=this,{c}=g,dir=data.dir
     this.parked=true;this.dim=false
     c.reset(dir>0?16038:STATIONS[0]+4,dir,0,dir*2.05)
-    g.rig.cut(c);g.tape.cut();g.stage.u.exposure.value=1;g.session.moved(c);g.rhythm.fresh();g.day.place(c.s,-1)
+    g.rig.cut(c);g.tape.cut();g.stage.u.exposure.value=1;g.session.moved(c);g.rhythm.fresh()
     g.wander.start(dir>0?'pass':'home',.3);el('veil').classList.remove('dusk')
   }
   /** While parked, the car stays put until the driver means it. */

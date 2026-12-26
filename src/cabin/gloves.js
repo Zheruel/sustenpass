@@ -59,7 +59,8 @@ function glove(s){
  const at=(z,t,d=0)=>{
     const [x,y,a,b,k]=loft(z)
     const [u,v]=rounded(t,2.52)
-    const folds=(1+Math.sin(z*.236+t*12)*.024)
+    const cuff=smooth(47,81,z)
+    const folds=1+Math.sin(z*.236+t*12)*.024+cuff*.045*Math.sin(z*.58+Math.sin(t*12)*1.6)
     return m([x+u*(a+d)*folds+v*k*15,y+v*(b+d)*folds,z])
  }
  const surface=(u,v)=>at(mix(-7,87,u),v)
@@ -189,7 +190,9 @@ export function arms(parent,material){
       gloveMesh.position.z=.017*lift-.011*click
       gloveMesh.position.y=.008*click
       const bend=smooth(.63,1.56,q)*(lifting?1:-.42)
-      gloveMesh.rotation.x=.718*bend
+      gloveMesh.rotation.x=.718*bend-.048*click
+      gloveMesh.rotation.y=s*(.12*lift-.055*click)
+      gloveMesh.rotation.z=s*.064*lift
       gloveMesh.position.y-=.004*bend
       const end=joint.clone().applyQuaternion(gloveMesh.quaternion).add(gloveMesh.position).applyQuaternion(turn.quaternion).applyQuaternion(pivot.quaternion).add(pivot.position)
       const shoulder=v(-343+170*s-1.54*c.ay,806+.83*c.ax,197+1.65*c.ax-34*smooth(.91,1.81,q))

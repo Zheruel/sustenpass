@@ -42,7 +42,6 @@ const villageShader=`
     vec2 uv=vUV;
     float vis=shadeAt(vP,n);
     float ao=1.;
-    float wetDeck=1.;
     vec3 reflection=vec3(0.);
     if(style==1.||style==2.||style==8.||style==10.||style==26.||style==32.){
       vec3 plaster=texture2D(concrete,uv*.29).rgb;
@@ -70,6 +69,18 @@ const villageShader=`
         float sap=texture2D(wood,vec2(board.x*.49,board.y*.119)+.32).g;
         col*=(.78+.36*run)*(.75+.88*sap);
         col=mix(col,vec3(dot(col,vec3(.3,.55,.15)))*vec3(1.10,1.,.89),.24+.42*smoothstep(.48,.75,old));
+        // Silver fibres on sun-facing planks, rusty pairs of nail heads
+        // over each stud. Filter both away before they can flicker.
+        if(near>.001){
+          float bleach=smoothstep(.33,.79,ash+.28*old)*(1.-shelter);
+          col=mix(col,vec3(dot(col,vec3(.28,.62,.1)))*vec3(1.09,1.033,.955),.43*bleach);
+          vec2 fixedPt=vec2(min(abs(seam-.22),abs(seam-.78))*.196,
+                            (fract(board.y/1.26+.23)-.5)*1.26);
+          float rad=length(fixedPt);
+          float footprint=clamp(.53*length(fwidth(board)),.002,.08);
+          float pin=1.-smoothstep(.006-footprint,.008+footprint,rad);
+          col*=1.-near*(pin*.59+.17*exp(-65.*rad))*(1.-smoothstep(.009,.036,footprint));
+        }
         if(ht<2.30&&halfTimber)col=vec3(.846,.825,.779)*c;
         if(abs(ht-2.32)<.082&&halfTimber)col=vec3(.245,.159,.079);
       }
@@ -84,7 +95,10 @@ const villageShader=`
         // Trowel marks catch the light that comes from the side.
         vec3 side=normalize(vec3(n.z,0.,-n.x)+1e-4);vec2 q=uv*.93;float h0=texture2D(concrete,q).g,near=1.-smoothstep(8.,34.,d);
         n=normalize(n+(side*(texture2D(concrete,q+vec2(.012,0.)).g-h0)+vec3(0.,1.,0.)*(texture2D(concrete,q+vec2(0.,.012)).g-h0))*near*1.5);
+        // Chips expose the warm lime under the top coat around the plinth.
+        float flake=smoothstep(.56,.73,.61*patchy+.32*run+.38*foot+1.4*(h0-.41));
         col=mix(col,col*vec3(.70,.67,.58),foot*.6);
+        col*=1.-vec3(.108,.157,.211)*flake*near*smoothstep(.08,.57,foot);
       }
       if(uv.y<.30||style==8.){
         vec2 t=uv+vec2(.031,.017)*(plaster.r-.36)+.014*fb(uv*6.4);
@@ -109,13 +123,18 @@ const villageShader=`
       }
       ao=(1.-.59*damp)*(1.-shelter*.67);
       // Damp wood and plaster below ledges dry more slowly.
-      col*=1.-shelter*(.09+.13*rain)-damp*(.12+.09*rain);
+      col*=1.-shelter*.09-damp*.12;
+      float chalk=fb(vec2(uv.x*2.7,uv.y*.42)+col.rb*11.);
+      float skirt=(1.-smoothstep(.04,.44,uv.y+.12*(chalk-.5)));
+      col*=mix(vec3(1.),vec3(.74,.768,.674),skirt*(.48+.52*chalk));
+      ao*=1.-.39*skirt;
+      col*=mix(vec3(.943,.967,1.031),vec3(1.073,1.022,.941),smoothstep(.24,.76,chalk));
       vis*=1.-.24*shelter;
     }else if(style==12.){
       vec3 grain=texture2D(concrete,vP.xz*.52).rgb;
       col*=.66+grain.g*.82;
       col*=.91+.17*fb(vP.xz*.64);
-      reflection=skyColour(reflect(-eye/d,n))*(.026+.11*rain)*max(0.,n.y);
+      reflection=skyColour(reflect(-eye/d,n))*.026*max(0.,n.y);
     }else if(style==15.||style==33.){
       // Small chippings set into cement aggregate, divided by expansion joints.
       vec2 q=uv*(style==15.?vec2(9.12,11.46):vec2(14.,11.));
@@ -128,7 +147,6 @@ const villageShader=`
       col*=.47+stone*.51+grit*.64+.17*a;
       col*=1.-.4*(1.-smoothstep(.0,.004+aa,joint))*(1.-smoothstep(.0,.03,aa));
       n=normalize(n+vec3(1.,0.,-.5)*(grit-.5)*.167);
-      reflection=skyColour(reflect(-eye/d,n))*rain*.167*ao;
     }else if(style==16.){
       // The blocks use a single projection across their face and return.
       vec2 q=abs(n.y)>.71?vP.xz:vec2(dot(vP.xz,vec2(n.z,-n.x)),vP.y);
@@ -175,9 +193,9 @@ const villageShader=`
       vis*=.415;
       vec3 grain=texture2D(wood,vec2(p.x+p.z,p.y+.23*p.z)*vec2(.617,.24)).rgb;
       col*=.678+.624*grain;
-      reflection=col*vec3(.624,.451,.325)*(.071+.93*nightfall)*shadow*(.364+pool*(.568+1.53*cut));
+      reflection=col*vec3(.624,.451,.325)*.071*shadow*(.364+pool*(.568+1.53*cut));
     }else if(style==21.){
-      reflection=col*(.472+1.325*nightfall);
+      reflection=col*.472;
       col*=.35;
     }else if(style==22.){
       ao=.39+.61*uv.y;
@@ -227,7 +245,6 @@ const villageShader=`
         col=mix(approach*.954,col,exposed);
         n=normalize(n+vec3(cut.x,0.,cut.y)*.96*(1.-exposed)*(1.-asphalt));
       }
-      if(rain>.02&&exposed>.39)wetDeck=2.+rain*(.089+.283*track+.196*joint)*exposed;
     }else if(style==27.){
       // Painted cheese boxes on the Steingletscher terrace.
       vec2 p=uv*vec2(4.26,1.67),q=fract(p)-.5;
@@ -298,9 +315,7 @@ const villageShader=`
     }else if(style==13.){
       // Prismatic glass in a small porch lantern.
       float rib=cos(uv.x*53.)/(1.+s2(9.*fwidth(uv.x)));
-      float lit=smoothstep(.18,.63,nightfall);
       col=vec3(.236,.213,.183)*(.91+.086*rib);
-      reflection=vec3(1.37,.91,.548)*lit*(1.-.52*length(uv-.5)+.058*rib);
     }else if(style==3.||style==11.){
       // uv.y runs down the slope in metres.
       vec3 slate=texture2D(roof,uv*.61).rgb,down=vec3(n.x*n.y,n.y*n.y-1.,n.z*n.y);float steep=length(down);down=steep>.02?down/steep:vec3(1.,0.,0.);vec3 across=cross(n,down);
@@ -334,7 +349,7 @@ const villageShader=`
         float glint=smoothstep(.857,.94,lip)*(1.-smoothstep(.94,1.,lip));
         col*=1.+glint*(.08+.22*one)*near;
         vec3 r=reflect(-eye/d,n);
-        reflection=skyColour(r)*(.035+.115*rain)*max(0.,r.y)*(.24+.76*vis);
+        reflection=skyColour(r)*.035*max(0.,r.y)*(.24+.76*vis);
         col=mix(col,vec3(.27,.31,.15)*(.6+.8*slate.g),smoothstep(.66,.83,moss+.085*(1.-f)*near)*.5);
         col=mix(col,vec3(.50,.50,.44),smoothstep(.70,.80,fb(uv*3.7+9.))*.30);
         reflection+=vec3(.050,.058,.075)*max(0.,n.y)*vis*(1.-.6*clay);
@@ -354,17 +369,26 @@ const villageShader=`
       float fold=.55+.23*sin(curtain.x*93.+curtain.y*1.71)+.14*sin(curtain.x*134.);
       float hang=abs(curtain.x-.5)+.046*sin(curtain.y*4.8+seed*3.);
       float lace=smoothstep(.144,.178,hang-.333*seed);
-      vec3 lamp=lampLit(vec3(seed*85.,0.,local?seed*46.:col.g*170.),uv,.55)*(.574+.272*fract(seed*7.61));
-      vec3 room=roomAt(uv,ray,seed,lamp);
+      vec3 room=roomAt(uv,ray,seed);
+      room*=mix(vec3(.79,.894,1.08),vec3(1.21,.988,.78),fract(seed*37.18));
+      // A shaft of direct light cast through this particular opening.
+      float key=dot(sun,n);
+      if(key>.09&&d<42.){
+        vec2 lightSlope=vec2(dot(sun,right),sun.y)/key;
+        vec2 hit=uv-.5+(lightSlope-ray)*1.31;
+        vec2 pane=abs(hit);
+        float beam=(1.-smoothstep(.38,.51,max(pane.x,pane.y)))*smoothstep(.011,.05,pane.x);
+        room+=vec3(.22,.176,.117)*beam*vis*(1.-smoothstep(20.,42.,d));
+      }
       vec3 linen=mix(vec3(.466,.43,.383),vec3(.348,.375,.385),step(.63,fract(seed*13.2)));
-      vec3 inside=mix(room,(linen*(.641+.54*seed)+lamp*1.058)*fold,lace*.91);
+      vec3 inside=mix(room,(linen*(.641+.54*seed))*fold,lace*.91);
       // A few partially lowered blinds behind the glass. Their slats
       // resolve only close up and retreat behind the outer window frame.
       float cloth=step(.73,fract(seed*9.59));
       float hem=.22+.63*fract(seed*51.);
       float lowered=cloth*smoothstep(hem-.009,hem+.008,curtain.y);
       float slats=1.+.13*cos(curtain.y*141.)*(1.-smoothstep(.009,.051,fwidth(curtain.y)));
-      inside=mix(inside,mix(vec3(.175,.20,.203),vec3(.486,.462,.421),seed)*slats+lamp*.117,lowered);
+      inside=mix(inside,mix(vec3(.175,.20,.203),vec3(.486,.462,.421),seed)*slats,lowered);
       // Service door fanlights look into an uncurtained room.
       if(local?col.r>=1.:col.b>.9)inside=mix(vec3(.032,.026,.021),room,.41);
       float wave=fb(uv*vec2(4.3,1.31)+seed*14.);
@@ -374,7 +398,6 @@ const villageShader=`
       float fres=pow(1.-sat(dot(n,eye/d)),4.);
       glass*=.893+.207*fract(seed*11.3);
       reflection=glass*(.504+.671*fres)+inside*(.861-.69*fres);
-      reflection*=mix(1.,.823,nightfall);
       vec2 reveal=uv-.081*ray;
       float depth=smoothstep(.0,.105,min(reveal.x,1.-reveal.x))*smoothstep(.0,.095,min(reveal.y,1.-reveal.y));
       reflection*=(.55+.45*depth)*(.49+.51*smoothstep(.01,.105,.5-rim));
@@ -397,7 +420,7 @@ const villageShader=`
       float joint=abs(fract(board.x+.5)-.5);
       col*=.778+.21*noise(vec2(floor(board.x),.5))+.55*wear;
       col*=1.-.47*(1.-smoothstep(.006,.038,joint))*(1.-smoothstep(.06,.68,fwidth(board.x)));
-      col*=1.-(.25+.26*rain)*(1.-smoothstep(.01,.28,uv.y+.062*wear));
+      col*=1.-.25*(1.-smoothstep(.01,.28,uv.y+.062*wear));
       if(style==7.&&abs(uv.x-.5)<.006)col*=.46;
       if(rim>.483)col*=.27;
       if(style==6.&&abs(uv.x-.5)<.285&&abs(uv.y-.725)<.139)col=vec3(.13,.21,.23);
@@ -407,7 +430,7 @@ const villageShader=`
     }
     vec3 light=lit(col,n,vis,ao);
     light+=col*skyLight(vec3(.103,.082,.069))*(1.-vis*.71);
-    gl_FragColor=vec4(fogged(light+reflection,vP,d),wetDeck);
+    gl_FragColor=vec4(fogged(light+reflection,vP,d),1.);
   }`
 const white=[.9,.883,.849],pine=[.33,.219,.138],dark=[.137,.109,.089],zinc=[.421,.453,.474],up=[0,1,0]
 const palette=[[.444,.078,.073],[.114,.264,.216],[.244,.313,.357],[.333,.198,.113],[.476,.151,.117],[.11,.283,.325],[.573,.596,.467],[.36,.235,.15]]

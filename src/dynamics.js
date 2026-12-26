@@ -1,4 +1,4 @@
-import {angle,clamp,damp,mix,smooth,STATIONS} from './route.js'
+import {angle,clamp,damp,mix,smooth,STATIONS,heaveAt} from './route.js'
 import {grip,PEAK,SURFACE} from './physics/tyre.js'
 import {Edges} from './physics/edges.js'
 import {Damage} from './physics/damage.js'
@@ -37,7 +37,7 @@ export class Vehicle{
   this.road=road;this.auto=true;this.odometer=0;this.runtime=0
   // 2 helps, 1 lets the tail out and catches a spin, 0 is up to you.
   this.assist=2
-  this.field=null;this.folk=null;this.wetGrip=1
+  this.field=null;this.folk=null
   this.damage=new Damage(this);this.edges=new Edges(road)
   this.joints=(road.spans||[]).filter(x=>x[2]!=='Tunnel').flatMap(([a,b])=>[a,b])
   this.F=[1,0,0];this.R=[0,0,1];this.U=[0,1,0];this.P=[0,0,0];this.V=[0,0,0];this.W=[0,0,0]
@@ -57,7 +57,7 @@ export class Vehicle{
    wheelSpeed:velocity,spinAngle:0,axleSpeeds:new Float64Array(4).fill(velocity),axleMotion:new Float64Array(4),susp:new Float64Array(4),travel:0,impact:0,scrape:0,rough:0,snow:0,reverseHold:0,
    sport:0,press:0,launch:velocity<2,launchRpm:950,contact:0,drift:0,hop:0,vy:0,air:0,airFrom:null,landing:this.landing||{serial:0,time:0,metres:0,hard:0},
    away:false,past:0,under:'road',lookFor:0,backing:0,backWay:1,blocked:0,struck:null,over:0,
-   time:0,gasLoad:0,thud:0,jolt:0,seam:0,hand:0,clutchOpen:false,slipF:0,slipR:0,loadF:0,loadR:0,held:velocity===0,calmEsc:0,surge:0,shelter:this.road.shelter(s)})
+   time:0,gasLoad:0,thud:0,jolt:0,seam:0,hand:0,clutchOpen:false,scrubF:0,scrubR:0,tyrePan:0,slipF:0,slipR:0,loadF:0,loadR:0,held:velocity===0,calmEsc:0,surge:0,shelter:this.road.shelter(s)})
   this.path=this.road.at(s);this.path.lateral=lateral
   const cy=Math.cos(this.yaw),sy=Math.sin(this.yaw)
   // Lie on the road: forward and right along its slopes.
@@ -105,8 +105,8 @@ export class Vehicle{
  // ---- What the driver does -------------------------------------------------
  /** Keys are on or off, a foot is not. */
  feet(gas,stop,dt){
-  this.footGas=gas>this.footGas?Math.min(gas,Math.max(this.footGas,.24)+dt*6.4):Math.max(gas,this.footGas-dt*12)
-  this.footBrake=stop>this.footBrake?Math.min(stop,Math.max(this.footBrake,.25)+dt*7.1):Math.max(stop,this.footBrake-dt*12)
+  this.footGas=gas>this.footGas?Math.min(gas,Math.max(this.footGas,.24)+dt*(6.4-1.6*smooth(.04,.17,Math.abs(this.slide)))):Math.max(gas,this.footGas-dt*12)
+  this.footBrake=stop>this.footBrake?Math.min(stop,Math.max(this.footBrake,.25)+dt*7.1):Math.max(stop,this.footBrake-dt*(gas?12:mix(7,12,smooth(.05,.7,this.footBrake))))
   return [this.footGas,this.footBrake]
  }
  steering(input,dt){
@@ -114,14 +114,16 @@ export class Vehicle{
   this.analog=!!input.analog||pilot
   const fast=smooth(12,48,speed)
   const was=this.steerInput
+  const recovery=smooth(.04,.17,Math.abs(this.slide))*smooth(5,13,speed)
+  const reversing=val*was<0||Math.abs(val)<Math.abs(was)
   if(this.analog){
-   this.steerInput=damp(was,val,26,dt)
+   this.steerInput=damp(was,val,(reversing?31:26-fast*4)+7*recovery,dt)
    this.steerV=0
   }else{
    // Short presses need a small angle immediately, and no further
    // wind-up after release. Move through centre faster on reversals.
    const back=val===0||val*was<0
-   const rate=back?30:mix(19,13,fast)
+   const rate=(back?30:mix(19,13,fast))+(back?5:3)*recovery
    if(this.steerV*(val-was)<0)this.steerV=0
    this.steerV+=((val-was)*rate*rate-2*rate*this.steerV)*dt
    this.steerInput=clamp(was+this.steerV*dt,-1,1)
@@ -133,7 +135,7 @@ export class Vehicle{
    // works the front tyres up to their peak without scrubbing past it.
    const most=Math.min(.60,Math.atan(WHEELBASE*12.6/(speed*speed+13))+.059)
    const hand=this.steerInput
-   const request=this.analog?hand:hand*mix(.83+.17*hand*hand,.61+.39*hand*hand,fast)
+   const request=this.analog?hand*(1-.09*fast*(1-hand*hand)):hand*mix(.83+.17*hand*hand,.61+.39*hand*hand,fast)
    rack=request*most
    if(this.u>4){
     const course=Math.atan2(this.v+A*this.r,this.u),beta=Math.atan2(this.v,this.u)
@@ -193,7 +195,9 @@ export class Vehicle{
   const old=tunnel?.3:.5+.5*Math.sin(s*.0113+2*Math.sin(s*.0031))
   const cell=Math.floor(s/23),mark=cell*23+3+17*fract(cell*.61803),d=s-mark
   const patch=!tunnel&&fract(cell*.7549)<.62&&d>0&&d<3?.0045*(.3+.7*fract(cell*.3819))*smooth(0,.25,d)*smooth(3,2.7,d):0
-  return old*(.0050*Math.sin(s*.31+1.9*Math.sin(s*.047))+.0024*Math.sin(s*.83+1.3*Math.sin(s*.11)+l*.4)+.0011*Math.sin(s*2.3+l*1.7)+.0007*Math.sin(s*5.1-l*2.9))+patch
+  // Shallow, offset heave under the two tyre tracks, in metres.
+  const heave=heaveAt(s,l,tunnel)
+  return heave+old*(.0050*Math.sin(s*.31+1.9*Math.sin(s*.047))+.0024*Math.sin(s*.83+1.3*Math.sin(s*.11)+l*.4)+.0011*Math.sin(s*2.3+l*1.7)+.0007*Math.sin(s*5.1-l*2.9))+patch
  }
  probe(){
   const {F,R,U,P}=this
@@ -283,7 +287,7 @@ export class Vehicle{
    // The carcass needs some road to build up its side force.
    const sy0=-vy/den/peak;w.sy+=(sy0-w.sy)*Math.min(1,H*Math.max(70,Math.abs(vx)/.28))
    const sy=w.sy,rho=Math.hypot(kx,sy)+1e-6,load=w.fz/LOAD[i]
-   const mu=(w.surface===SURFACE.road&&!this.path.tunnel?this.wetGrip:1)*w.surface.mu*(back?1.035:1)*(1-.085*(load-1))*this.damage.grip,most=mu*w.fz
+   const mu=w.surface.mu*(back?1.035:1)*(1-.085*(load-1))*this.damage.grip,most=mu*w.fz
    const g=grip(rho)/rho,g2=grip(rho*1.02)/(rho*1.02),slope=(g2-g)/(rho*.02)
    let fx=most*g*kx,fy=most*g*sy
    // Solve the spin of the wheel together with the force it causes.
@@ -457,6 +461,11 @@ export class Vehicle{
    const s=wheels,fast=smooth(3,12,speed)
    this.slipF=(s[0].sy+s[1].sy)*.5*PEAK.front;this.slipR=(s[2].sy+s[3].sy)*.5*PEAK.rear;this.loadF=s[0].fz+s[1].fz;this.loadR=s[2].fz+s[3].fz
    this.slide=this.u>3||speed>4&&this.u>-3?Math.atan2(this.v,Math.max(.5,Math.abs(this.u))):0
+   // Fraction of the combined-slip peak, weighted by contact load.
+   const fl=tread(s[0]),fr=tread(s[1]),rl=tread(s[2]),rr=tread(s[3])
+   this.scrubF=damp(this.scrubF,fast*(fl+fr)/Math.max(1,this.loadF),24,dt)
+   this.scrubR=damp(this.scrubR,fast*(rl+rr)/Math.max(1,this.loadR),24,dt)
+   this.tyrePan=damp(this.tyrePan,(fr+rr-fl-rl)/(500+fl+fr+rl+rr),16,dt)
    this.slip=Math.max(Math.abs(this.slipF),Math.abs(this.slipR))*fast
    this.wheelSpin=damp(this.wheelSpin,clamp((Math.max(s[2].kx,s[3].kx)*PEAK.x-.11)*7,0,3)*(on?1:0),18,dt)
    // A tyre starts to talk before the top of the curve and cries after it.
@@ -480,3 +489,7 @@ export class Vehicle{
 }
 Object.defineProperties(Vehicle.prototype,Object.getOwnPropertyDescriptors(gearbox))
 export {torque} from './physics/gearbox.js'
+
+function tread(w){
+ return w.on&&w.surface===SURFACE.road?w.fz*smooth(.36,1.21,w.rho):0
+}

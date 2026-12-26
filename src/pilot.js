@@ -65,9 +65,9 @@ export class Pilot {
     input.rack=clamp(rack,-.545,.545)
     let targetSpeed=at(f.speed,s+dir*Math.max(1.6,speed*.18))
     const overshoot=Math.abs(c.lateral-at(f.line,s))
-    targetSpeed*=Math.sqrt(c.wetGrip??1)*(1-(1-(c.wetGrip??1))*.35);targetSpeed*=1-.14*smooth(1.1,2.1,overshoot)-.42*smooth(.28,.65,Math.abs(err))
+    targetSpeed*=1-.14*smooth(1.1,2.1,overshoot)-.42*smooth(.28,.65,Math.abs(err))
     const error=targetSpeed-speed
-    const future=at(f.speed,s+dir*(speed*.33+2.7))*Math.sqrt(c.wetGrip??1)
+    const future=at(f.speed,s+dir*(speed*.33+2.7))
     const decel=Math.min(0,(future-targetSpeed)*1.6)
     const ref=error*3.35+decel+9.8*c.grade+.17+.00030*speed*speed
     input.brake=clamp(-ref/12.6,0,1)

@@ -61,7 +61,7 @@ export function pointer(face,stage,chrono=false){
         rgb+=.264*pow(abs(dot(dir,vec3(.19,.616,.764))),9.);
       }
       if(part<.5||part>1.5)rgb*=1.-.461*shade;
-      gl_FragColor=vec4(rgb,1.);
+      gl_FragColor=vec4(rgb,-2.);
     }`
  })
  const mesh=new T.Mesh(mechanism(chrono),shader)

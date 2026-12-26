@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {vec,common} from './graphics.js'
+import {pineLimbs} from './world/limbs.js'
 import {shoots} from './shoots.js'
 import {wind} from './world/wind.js'
 import {grainy} from './world/land.js'
@@ -17,7 +18,9 @@ function shapes(buf){
   const n=head[1+k*2],m=head[2+k*2],g=new T.BufferGeometry(),b=(Type,size,offset,norm)=>new T.InterleavedBufferAttribute(new T.InterleavedBuffer(new Type(buf,at,n*24/Type.BYTES_PER_ELEMENT),24/Type.BYTES_PER_ELEMENT),size,offset,norm)
   g.setAttribute('position',b(Int16Array,3,0,true));g.setAttribute('uv',b(Int16Array,2,4,true))
   g.setAttribute('normal',b(Int8Array,4,12,true));g.setAttribute('along',b(Int8Array,4,16,true));g.setAttribute('light',b(Int8Array,4,20,true))
-  at+=n*24;g.setIndex(new T.BufferAttribute(new Uint16Array(buf,at,m),1));at+=m*2+m*2%4;out.push(g)
+  at+=n*24;g.setIndex(new T.BufferAttribute(new Uint16Array(buf,at,m),1));at+=m*2+m*2%4
+  if(k<BROAD)pineLimbs(g)
+  out.push(g)
  }
  return out
 }
@@ -34,6 +37,12 @@ export const coat=`
   float grove=.5+.24*sin(dot(p,vec2(.078,.039)))+.26*cos(dot(p,vec2(.026,-.058)));
   vec2 seed=fract(vec2(dot(p,vec2(.619,.837)),dot(p,vec2(.371,.293))));
   vec3 c=coat(mix(seed.x,grove,.36),mix(seed.y,grove,.27),species);
+  // Copper tips on exposed conifers, pale new growth in scattered stands.
+  // Stable by root in both the branch mesh and its distant impostor.
+  float flush=smoothstep(.57,.98,grove*.41+seed.y*.59);
+  float faded=smoothstep(.79,.98,seed.x)*(.32+.68*grove);
+  c*=mix(vec3(1.),vec3(1.19,1.105,.897),flush);
+  c*=mix(vec3(1.),species<.5?vec3(1.38,.954,.79):vec3(1.13,1.02,.92),faded);
   return c*mix(vec3(.87,.958,1.095),vec3(1.15,1.066,.966),grove);
  }`
 const vertex=common+wind+coat+`
@@ -45,6 +54,9 @@ attribute vec4 origin,form,light;
 #else
  attribute vec4 facing,along;
  uniform float larch;
+ #ifndef HARDWOOD
+  attribute float limb;
+ #endif
 #endif
 #ifdef HARDWOOD
  uniform float twigRange;
@@ -94,8 +106,26 @@ void main(){
   float bend=sin(phase+12.*y),gust=cos(phase*.47-8.3*y);
   float nearWeight=1.-smoothstep(27.,67.,far);
   float reach=dot(p.xz,vec2(bend,gust))*nearWeight;
-  q*=1.+.118*reach;
+  // Bend the whole leader around the same anchor as the crown cards.
+  q*=1.+.146*reach;
+  q.x+=form.x*.084*y*y*sin(phase);
   world=origin.xyz+vec3(q.x,y*origin.w+form.x*(.148*reach-.09*out0*out0*nearWeight),q.y+y*form.w);
+  #ifndef HARDWOOD
+   // Keep the entire spray and its wooden core together. Low and exposed
+   // trees lose more tips. Wind shears the crown away from the valley.
+   float alpine=smoothstep(1370.,2010.,origin.y);
+   float seed=fract(limb*41.73+phase*.127);
+   float broken=1.-smoothstep(.028,.115+.076*alpine,seed);
+   float size=fract(limb*217.38+phase*.057);
+   float joint=smoothstep(.04,.40,out0)*nearWeight;
+   float growth=joint*(.065+.43*(size-.5)-.69*broken);
+   // Lower branches sag under older needles, leaders reach for the sun.
+   float sweep_=sin(phase*1.61+limb*17.);
+   world.y+=joint*form.x*(.27*(y-.52)+.18*sweep_)*out0;
+   world.xz+=joint*vec2(-q.y,q.x)*.18*sweep_;
+   world.xz+=q*growth+vec2(.11,-.052)*alpine*form.x*y*y;
+   world.y+=form.x*joint*(.52*(seed-.5)-.21*broken)*min(1.,out0*1.7);
+  #endif
   bool leafy=style<1.5;bool broad=style>.5&&style<1.5;
   // Trunks give way to a gust slowly, boughs swing after them, leaves shiver.
   vec3 air=breeze(origin.xz,t),near=breeze(world.xz,t);
@@ -166,7 +196,7 @@ void main(){
       base*=clamp(1.+.87*veins,.72,1.21);
       thin=clamp(.84-1.6*veins,.29,1.);
     }
-    if(solid<.03)discard;
+    if(solid<max(.03,coverageCut))discard;
     if(dot(n,v)<0.)n=-n;
   #else
   if(wood){
@@ -214,7 +244,6 @@ void main(){
     n=normalize(n+(across*grain.x-along*grain.y)*close*(birch?1.31:.93));
     float lichen=smoothstep(.61,.85,lean*.71+.29*edge)*(1.-max(0.,dot(n,sun)));
     base=mix(base,vec3(.39,.412,.30),.47*lichen);
-    base*=1.-rain*.143;
   }else{
     vec4 leaf=texture2D(twigs,coord,-.46);
     // Mip levels thin out what is fine: give it back, so crowns stay full.
@@ -228,13 +257,13 @@ void main(){
     #ifdef HARDWOOD
       solid*=1.-detail;
     #endif
-    if(solid<.03)discard;
+    if(solid<max(.03,coverageCut))discard;
     vec3 m=texture2D(twigsN,coord,.15).rgb;vec2 q=m.xy*2.-1.;vec3 T_=normalize(vT-N*dot(vT,N)),B=cross(N,T_)*vKind.y;
     float side=dot(f,v)*dot(f,N)<0.?-1.:1.;
     n=normalize(T_*q.x+B*q.y+N*side*sqrt(max(.03,1.-dot(q,q))));thin=m.z;
     base=leaf.rgb*(1./1.8)*paint;
   }
-  if(wood)solid=1.-smoothstep(60.,72.,vKind.z);
+  if(wood){solid=1.-smoothstep(60.,72.,vKind.z);if(solid<coverageCut)discard;}
   #endif
   if(!wood){
     // New outer leaves have more yellow and transmit more light. Small
@@ -242,7 +271,10 @@ void main(){
     float patchTone=nz(world.xz*1.52+world.y*vec2(.32,1.14));
     float shoot=smoothstep(.32,.86,.55*patchTone+.45*vKind.w);
     base*=mix(vec3(.79,.85,.98),vec3(1.15,1.105,1.02),shoot);
-    thin*=.77+.28*shoot;
+    // Translucent fresh growth is warmer on the back of a bough.
+    float rim=pow(sat(-dot(v,sun)),5.)*sat(-dot(n,sun));
+    base*=vec3(1.)+vec3(.18,.115,.027)*rim*shoot;
+    thin*=(.77+.28*shoot)*(1.+.28*rim);
     if(broad)base*=vec3(.98,.97,1.09)*(.91+.28*thin);
   }
   vec3 field=daylight(world);
@@ -253,17 +285,15 @@ void main(){
   float nl=dot(n,sun),open=field.b*pow(vLight.y,.5);
   // Light on the side one sees, and light that comes through from behind.
   float front=sat(wood?nl:nl*.82+.18),through=wood?0.:sat(-nl*.8+.28)*thin*(broad?.94:.31)*(.7+.9*pow(max(0.,-dot(v,sun)),3.));
-  vec3 rgb=base*sumLight(skyTone(wood?n.y:mix(n.y,1.,.35*(1.-.6*nightfall)))*max(open*(1.-.08*nightfall),mix(.42,.32,nightfall)),sunTone()*vis*sqrt(vec3(front)+vec3(1.02,1.06,.42)*through));
+  vec3 rgb=base*sumLight(skyTone(wood?n.y:mix(n.y,1.,.35))*max(open,.42),sunTone()*vis*sqrt(vec3(front)+foliage(v,through,1.-thin)));
   if(!wood){vec3 h=normalize(v+sun);rgb=sumLight(rgb,sunTone()*vis*(broad?.09:.1)*pow(max(0.,dot(n,h)),12.)*(1.-smoothstep(12.,45.,vKind.z)*.8));}
   #ifdef HARDWOOD
    if(!wood){
     // Transmitted sky fills the shadows between blades even where the
-    // sun is hidden by a neighbour. A thin wet cuticle reflects the sky.
+    // sun is hidden by a neighbour.
     float inside=(1.-.84*vis)*(.68+.37*vLight.y);
     vec3 bounce=base*skyTone(.67)*vec3(.45,.466,.331)*inside;
-    float grazing=pow(1.-sat(dot(v,n)),3.)*.8+.17;
-    vec3 film=skyTone(reflect(-v,n).y)*rain*grazing*.142;
-    rgb=sumLight(rgb,bounce+film);
+    rgb=sumLight(rgb,bounce);
    }
   #endif
   #ifdef BLADES
@@ -284,7 +314,34 @@ export function nursery(stage,data){
   side:T.DoubleSide,alphaToCoverage:true,defines:{NEARBY:1,...features}})
  const mats=[make(false),make(true),make(false,{HARDWOOD:1})]
  const close=shoots(stage,data,list,make(false,{HARDWOOD:1,BLADES:1}))
- const tiles=new Map()
+ const tiles=new Map(),stands=[]
+ // A cluster spans 40 metres. Compact its instances before the near
+ // branch draw instead of submitting every crown for the vertex fade.
+ const clip=new T.Matrix4(),frustum=new T.Frustum(),sphere=new T.Sphere()
+ ;(stage.alive||=[]).push(()=>{
+   const c=stage.camera
+   c.updateMatrixWorld()
+   frustum.setFromProjectionMatrix(clip.multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse))
+   for(const {mesh,o,f,order} of stands){
+    if(!mesh.visible)continue
+    const g=mesh.geometry,{origin,form}=g.attributes
+    let count=0,changed=false
+    for(let i=0;i<o.length;i+=4){
+     const x=o[i],z=o[i+2],h=o[i+3]
+     if((x-c.position.x)**2+(z-c.position.z)**2>73*73)continue
+     sphere.center.set(x,o[i+1]+.5*h,z);sphere.radius=.58*h+f[i]*1.3+1
+     if(!frustum.intersectsSphere(sphere))continue
+     if(order[count]!==i){
+      order[count]=i;changed=true
+      origin.setXYZW(count,x,o[i+1],z,h)
+      form.setXYZW(count,f[i],f[i+1],f[i+2],f[i+3])
+     }
+     count++
+    }
+    g.instanceCount=count
+    if(changed)origin.needsUpdate=form.needsUpdate=true
+   }
+ })
  return {
   add(x,y,z,h,w,k,az,tilt){
    if(k>=BROAD)close(x,y,z,h,w,k,az,tilt)
@@ -299,6 +356,7 @@ export function nursery(stage,data){
    for(const {k,o,f,box} of tiles.values()){
     const g=new T.InstancedBufferGeometry(),b=list[k]
     for(const [name,from] of [['position','position'],['uv','uv'],['facing','normal'],['along','along'],['light','light']])g.setAttribute(name,b.attributes[from])
+    if(k<BROAD)g.setAttribute('limb',b.attributes.limb)
     if(k>=BROAD)g.setAttribute('shootCenter',b.attributes.shootCenter)
     g.setIndex(b.index)
     g.setAttribute('origin',new T.InstancedBufferAttribute(new Float32Array(o),4))
@@ -307,6 +365,7 @@ export function nursery(stage,data){
     g.boundingSphere=box.getBoundingSphere(new T.Sphere());g.boundingSphere.radius+=8
     const m=new T.Mesh(g,mats[k>=BROAD?2:k===6||k===7?1:0]);m.renderOrder=3
     stage.scene.add(m)
+    stands.push({mesh:m,o,f,order:new Int32Array(o.length/4).fill(-1)})
     stage.chunk(m,g.boundingSphere.center,g.boundingSphere.radius,73)
    }
   }

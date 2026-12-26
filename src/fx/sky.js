@@ -23,7 +23,11 @@ export const skyMap=`
     q=fract(q/${PERIOD}.);
     // Only the thick heart of a cloud takes the sun away: patches of shade on
     // sunny slopes, not a grey day.
-    return mix(.26,1.,smoothstep(.02,.5,textureLod(sky,vec2(${PAD}.+q.x*${SHADE}.,${SKY+PAD}.+q.y*${SHADE}.)/vec2(${WIDE}.,${TALL}.),0.).a));
+    float light=textureLod(sky,vec2(${PAD}.+q.x*${SHADE}.,${SKY+PAD}.+q.y*${SHADE}.)/vec2(${WIDE}.,${TALL}.),0.).a;
+    // Leave bright windows between clouds, with a deeper penumbra
+    // on high, exposed ridges.
+    float altitude=smoothstep(1450.,2350.,p.y);
+    return mix(.31-.13*altitude,1.,smoothstep(.05,.72+.08*altitude,light));
   }`
 
 const noise=`
@@ -107,7 +111,8 @@ const march=field+`
     for(int j=0;j<6;j++){l+=lightFrom*step1;up+=lightFrom.y*step1/${TOP-BASE}.;if(up>1.||up<-.1)break;shadow+=density(l,up,j<2)*step1;step1*=1.81;}
     // Light that has been scattered often gets further than light that has not.
     float beam=1.31*exp(-shadow*.051)+.29*exp(-shadow*.0091)+.042*exp(-shadow*.0016);
-    float powder=1.-.55*exp(-s*30.);
+    float lining=smoothstep(.32,.94,mu)*exp(-shadow*.041);
+    float powder=(1.-.55*exp(-s*30.))*(1.+.21*lining);
     vec3 glow=sunInk*beam*lobe*powder*.67*mix(.42,1.22,smoothstep(.045,.65,height))+mix(baseInk*.86,skyInk,smoothstep(.04,.77,height)*(.55+.45*exp(-shadow*.02)));
     float a=1.-exp(-s*dt*.036);
     sum+=T0*a*glow;depth+=T0*a*t;weight+=T0*a;T0*=1.-a;

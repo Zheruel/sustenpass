@@ -6,7 +6,6 @@ import {legendMap} from './cabin/legends.js'
 import {vehicleLight} from './vehicle-light.js'
 import {cabinLight} from './cabin/light.js'
 import {mirrorRay} from './mirrorView.js'
-import {rainOnGlass} from './fx/windscreen.js'
 
 /** What a paint shop needs to know. Colours are light, not screen values. */
 const linear=hex=>{const c=new T.Color(hex);return new T.Vector3(c.r,c.g,c.b)}
@@ -21,7 +20,10 @@ export const skin=()=>{const {paint,flake}=pigment(SHARK,.055);return {paint:{va
 export function finish(stage){
  const uniforms={...stage.u,...wheelUniforms(),inkMap:{value:legendMap()},...skin(),dents:{value:0},rubs:{value:new T.Vector4()},dentA:{value:Array.from({length:10},()=>new T.Vector4())},dentB:{value:Array.from({length:10},()=>new T.Vector4())},braking:{value:0},glassFade:{value:1},cabLight:{value:1},...stage.reflections}
  uniforms.backing={value:0}
- uniforms.wiper=stage.optics.u.wiper
+ uniforms.patina={value:new T.Vector2()}
+ uniforms.reflectionClip={value:stage.optics.last}
+ uniforms.screenLight={value:null}
+ uniforms.screenWeight={value:0}
  const vertexShader=`
  uniform vec3 roadUp;
  uniform vec2 wheelState;
@@ -84,7 +86,6 @@ export function finish(stage){
    gl_Position=projectionMatrix*eye;
  }`
  const fragmentShader=common+`
- ${rainOnGlass}
  uniform float velocity;
  varying vec3 vC,vP,vN,vLocal;
  varying vec2 vUV,vVisibility;
@@ -93,6 +94,10 @@ export function finish(stage){
  varying vec3 vSurfaceView;
  uniform float braking,backing,glassFade,cabLight,flake,dirt;
  uniform vec3 paint,rim;
+ uniform vec2 patina;
+ uniform sampler2D screenLight;
+ uniform mat4 reflectionClip;
+ uniform float screenWeight;
  uniform vec2 discHeat,pipeGlow;
  uniform float soot;
  #ifdef FORGING_FADE
@@ -144,8 +149,37 @@ export function finish(stage){
    vec3 next=normalize(p+r*max(.05,t+(d2-d)*refine/abs(r[axis])));
    return normalize(mix(projected,next,confidence*(.20+.80*agreement)));
  }
- vec3 refl(vec3 r,float gloss){
-   vec3 finalR=textureLod(panorama,panelRay(r,gloss),gloss).rgb;
+ // Intersect a world-space reflection with the previous resolved depth.
+ // Off-screen rays, discontinuities and hits on the car keep the roof probe.
+ vec3 onScreen(vec3 env,vec3 r,float lod){
+   if(screenWeight<=0.||lod>1.8)return env;
+   vec4 a=reflectionClip*vec4(vP,1.),b=reflectionClip*vec4(r,0.);
+   float last=0.,gap=0.;
+   for(int i=1;i<=8;i++){
+     float t=.31*float(i*i);
+     vec4 q=a+t*b;
+     if(q.w<.4)break;
+     vec2 uv=.5+.5*q.xy/q.w;
+     float edge=max(abs(uv.x-.5),abs(uv.y-.5));
+     if(edge>.49)break;
+     vec4 sample_=textureLod(screenLight,uv,0.);
+     float d=q.w-exp2(sample_.a);
+     if(last>0.&&gap<0.&&d>=0.&&d-gap<5.){
+       float hit=mix(last,t,-gap/(d-gap));
+       vec3 localHit=vP+hit*r-carPos;
+       if(length(localHit)<2.65)break;
+       q=a+hit*b;
+       sample_=textureLod(screenLight,.5+.5*q.xy/q.w,0.);
+       float valid=1.-smoothstep(.06,.27,abs(q.w-exp2(sample_.a)));
+       float blend=valid*(1.-smoothstep(.38,.49,edge))*(1.-smoothstep(.2,1.8,lod));
+       return mix(env,min(sample_.rgb,vec3(2.)),screenWeight*blend);
+     }
+     last=t;gap=d;
+   }
+   return env;
+ }
+ vec3 refl(vec3 r,float gloss,float lod){
+   vec3 finalR=textureLod(panorama,panelRay(r,gloss),max(gloss,lod)).rgb;
    float flash=pow(max(0.,dot(r,sun)),126.);
    vec3 tunnel=finalR*.64;
    if(shade>.01&&r.y>.03){
@@ -197,39 +231,16 @@ export function finish(stage){
    vec3 v=normalize(cameraPosition-vP);
    vec3 n=normalize(vN);
    if(vHurt>.02)n=normalize(n+.45*min(1.,vHurt*1.5)*(normalize(cross(dFdx(vP),dFdy(vP)))*sign(dot(cross(dFdx(vP),dFdy(vP)),n))-n));
-   int k0=int(vKind+.5);
-   float water=0.;
-   if(k0==5&&glassFade>.1&&wiper.z>.01){
-     // Counterpart of the view through the screen. The front pane is
-     // wound inwards, so turn its normal out before bending the reflection.
-     bool flank=abs(dot(n,roadUp))<.55;
-     bool front=!flank&&vLocal.z<-.2;
-     vec2 p=flank?vLocal.zy:front?glassPoint(vLocal).xy:vLocal.xz;
-     float fine=1.-smoothstep(.0022,.010,length(fwidth(p)));
-     float age=front?sinceSweep(p):2.;
-     float speed=smoothstep(30.,68.,velocity);
-     vec2 flow=flank?vec2(.53*speed,-.65):vec2(.19*p.x,.85*speed-.32);
-     vec3 big=beads(p,age,flank?78.:55.,.58,flow);
-     vec3 mist_=beads(p+1.293,age,flank?158.:119.,1.04,flow*.39);
-     vec3 drop=big.z>mist_.z?big:mist_;
-     water=drop.z*fine*wiper.z;
-     vec3 tilt=flank?vec3(0.,drop.y,drop.x):vec3(drop.x,slope*drop.y);
-     if(dot(v,n)<0.)n=-n;
-     n=normalize(n+mat3(modelMatrix)*tilt*.66*water);
-   }else if(rain>.05&&shade<.7&&(k0==1||k0==18||k0==41||k0==2||k0==45)){
-     // Beads of water, larger ones that slide off, none where it is sheltered.
-     vec3 an=abs(vN)/max(.001,abs(vN.x)+abs(vN.y)+abs(vN.z));vec2 bq=vLocal.xz;float up_=abs(vN.y);if(up_<.55)bq=abs(dot(vN,vec3(carFront.x,0.,carFront.z)))>.6?vLocal.xy:vLocal.zy;
-     vec2 lean=vec2(0.);float fine=1./(1.+18.*s2(fwidth(bq.x*120.)+fwidth(bq.y*120.)));
-     for(int i=0;i<2;i++){
-       float size=i==0?96.:41.;vec2 g=bq*size+float(i)*5.3;if(i==1&&up_<.8)g.y+=t*.35*(.4+noise(vec2(floor(g.x),3.)));
-       vec2 id=floor(g),f=fract(g)-.5-(vec2(noise(id),noise(id+19.))-.5)*.55;float r=.10+.26*noise(id+47.),q=length(f)/r;
-       if(q<1.&&noise(id+83.)>.38)lean+=f/r*sqrt(max(0.,1.-q*q))*1.9;
-     }
-     vec3 e1=normalize(cross(n,vec3(.13,.02,1.))),e2=cross(n,e1);n=normalize(n+(e1*lean.x+e2*lean.y)*fine*rain*sat(.35+vN.y));
-   }
    if(dot(v,n)<0.)n=-n;
    float cv=sat(dot(v,n));
    vec3 r=reflect(-v,n);
+   // Reflections can cross many probe texels per pixel on curved panels.
+   // Measure the undistorted ray before branches for different materials.
+   vec3 dxR=dFdx(r),dyR=dFdy(r);
+   float footprint=256.*max(length(dxR),length(dyR));
+   float probeLod=clamp(log2(max(1.,footprint))-.5,0.,2.55);
+   vec3 dxN=dFdx(n),dyN=dFdy(n);
+   float variance=min(.0018,.06*(dot(dxN,dxN)+dot(dyN,dyN)));
    float sunR=max(0.,dot(r,sun));
    float fill=roadFill(vP);
    float contact=clamp(vVisibility.x,.0,1.);
@@ -243,10 +254,10 @@ export function finish(stage){
    float horizon=.6+.4*sat(n.y+.68);
    float shine=pow(sunR,390.)*direct;
    vec3 keyTint=vec3(1.,.898,.704)*sunTint;
-   float lampsOn=max(shade,nightfall);
+   float lampsOn=shade;
    int k=int(vKind+.5);
    vec3 base=vC;
-   vec3 env=k==1?vec3(0.):refl(r,k==11?.04:k==5||k==18||k==41?.17:k==3?3.5:k==14?3.2:k==4?.47:k==2?2.36:k==42?3.4:1.26);
+   vec3 env=k==1?vec3(0.):refl(r,k==11?.04:k==5||k==18||k==41?.17:k==3?3.5:k==14?3.2:k==4?.47:k==2?2.36:k==42?3.4:1.26,probeLod);
    if(k!=5&&k!=11&&k!=18&&k!=41&&k!=42)env*=.093+.416*contact+.491*airy;
    float up=.5+.5*n.y;
    float ao=bodyAO*(.89+.11*up)*shadow;
@@ -271,7 +282,7 @@ export function finish(stage){
      vec3 around=skyTone(n.y)*(.62+.5*up)*panelFill;
      around+=(vec3(.17,.16,.13)*sunTint*fill+vec3(.05,.06,.07)*skyTint)*(1.-up)*(1.-shade);
      // The eye takes most of the warmth out of what it knows to be white.
-     vec3 key=sunTone();float warmth=sat((key.r/max(key.b,.01)-1.12)*1.6)*(1.-nightfall);float keyLum=dot(key,vec3(.3,.6,.1));key=mix(key,vec3(keyLum),.44);
+     vec3 key=sunTone();float warmth=sat((key.r/max(key.b,.01)-1.12)*1.6);float keyLum=dot(key,vec3(.3,.6,.1));key=mix(key,vec3(keyLum),.44);
      vec3 skyE=around*around*tint*tint*ao*ao*(.56+.44*skyOpen);
      // Broad indirect light from the actual walls, trees and ground.
      // Keep the integrated skylight in the valleys where the probe is dark.
@@ -279,6 +290,9 @@ export function finish(stage){
      bounce*=.72/(.46+dot(bounce,vec3(.26,.64,.10)));
      skyE=mix(skyE,(skyE*.66+.32*bounce*tint*tint*ao*ao),(.65+.25*up)*(1.-shade));
      skyE=mix(skyE,vec3(dot(skyE,vec3(.25,.6,.15))),.37);
+     vec4 bankLight=roadside(vP,n);
+     skyE*=1.-.38*bankLight.a;
+     skyE+=bankLight.rgb*(.18+.36*(1.-up))*fill*ao*ao*(.23*skyTint*skyTint+.77*sunTint*sunTint);
      vec3 sunE=key*key*direct*facing;
      // Orange peel: a breath of unevenness in the last coat, seen only close.
      vec2 pq=vec2(vLocal.x*.8+vLocal.z,vLocal.y*1.1+vLocal.x*.6-vLocal.z*.3)*620.;
@@ -309,7 +323,7 @@ export function finish(stage){
      // faces the sky, with the horizon between them, and the sill deepest.
      float skyline=smoothstep(-.10,.09,r.y+.035*(soft.g-.5));
      float upright=1.-smoothstep(.45,.85,abs(n.y));
-     depth*=mix(1.,mix(.74,1.,skyline)*mix(.55,1.,smoothstep(.15,.73,vLocal.y)),upright*(1.-.5*nightfall));
+     depth*=mix(1.,mix(.74,1.,skyline)*mix(.55,1.,smoothstep(.15,.73,vLocal.y)),upright);
      vec3 light2=skyE*1.03+sunE*1.06;
      // Film turns bright blue to milk. The pigment stays on the part of its
      // curve that keeps the colour, whatever the eye has opened to.
@@ -324,20 +338,20 @@ export function finish(stage){
      float yolk=sat((min(P.r,P.g)-P.b)*2.2)*(1.-sat(1.1*dot(light2,vec3(.3,.6,.1))));
      body*=mix(vec3(1.),vec3(1.62,1.16,.9),yolk);
      // Clear coat. A sharp mirror that grows towards grazing angles.
-     float coat=.044+.949*pow(1.-cv,4.83);
+     float coat=.0426+.9574*pow(1.-cv,5.);
+     // A longer path through the tinted base at grazing angles.
+     body*=exp(-.10*(1.-cv)*(1.-sqrt(clamp(P,0.,1.))));
      // Long-wave variations in the clear layer distort a reflected
      // window frame slightly without adding noise to the diffuse paint.
      vec2 wav=vec2(vLocal.z+.63*vLocal.x,vLocal.y-.26*vLocal.x)*57.;
      vec3 ripple=vec3(sin(wav.x+.47*sin(wav.y)),sin(wav.y+sin(wav.x*.739)),cos(wav.x*.64-wav.y*.71));
      float close=1./(1.+dot(fwidth(wav),fwidth(wav)));
      vec3 reflected=normalize(r+peel*.0023*peelSeen+.00105*ripple*close);
-     vec3 mirrored=closeReflection(refl(reflected,.39),reflected,fill);
+     vec3 reflectedSky=onScreen(refl(reflected,.39,probeLod),reflected,probeLod);
+     vec3 mirrored=closeReflection(reflectedSky,reflected,fill);
      mirrored*=mirrored;
      float roadFacing=1.-smoothstep(-.36,.10,r.y);
-     mirrored*=mix(1.,(.16+.64*fill)*(1.-.55*nightfall),.9*roadFacing)*(.16+.84*sqrt(contact)*(.45+.55*airy));
-     // At dusk the road in the car's own beams is by far the brightest thing
-     // in the mirror. Only a sheen of it may stay on the doors.
-     mirrored/=1.+nightfall*(1.-smoothstep(.02,.16,r.y))*38.*dot(mirrored,vec3(.3,.6,.1));
+     mirrored*=mix(1.,(.16+.64*fill),.9*roadFacing)*(.16+.84*sqrt(contact)*(.45+.55*airy));
      // Compress the brightest snow and cloud, or they bleach the colour.
      float lumR=dot(mirrored,vec3(.3,.6,.1));
      mirrored*=.86+.47*smoothstep(.045,.72,lumR);
@@ -349,9 +363,20 @@ export function finish(stage){
      // the base coat a much wider, weaker highlight around it.
      float halfSun=sat(dot(n,normalize(sun+v)));
      float delta=1.-halfSun*halfSun;
-     float sparkle=18.*s2(.00017/(delta+.00017))+.58*s2(.0024/(delta+.0024));
+     // Widen the disk on tight curves while preserving its energy.
+     float radius=.00017+variance;
+     float sparkle=18.*(.00017/radius)*s2(radius/(delta+radius))+.58*s2(.0024/(delta+.0024));
      radiance+=key*key*direct*sqrt(facing)*(sparkle+.009*pow(sunR,31.));
-     col=sqrt(radiance);
+     // Pigment fixed to the panel, filtered to its mean before a grain
+     // becomes smaller than the pixel. Fine wash marks spread the sun.
+     vec2 grainUV=vec2(vLocal.z+.62*vLocal.x,vLocal.y-.76*vLocal.x)*942.;
+     vec2 footprint_=fwidth(grainUV);
+     float resolve_=1./(1.+dot(footprint_,footprint_));
+     float fleckLight=pow(noise(floor(grainUV)),9.);
+     float swirl=sin(1870.*length(vLocal.zy+vec2(.17,.61))+.64*sin(wav.x));
+     radiance+=key*direct*sqrt(facing)*resolve_*(.014+.58*flake*fleckLight)*pow(sunR,27.);
+     radiance*=1.+.024*swirl*resolve_*(1.-cv);
+     col=sqrt(max(radiance,vec3(0.)));
      vec2 sill=vLocal.zy+vec2(.33,-.43)*abs(vLocal.x);
      float spray=max(1.-smoothstep(.15,.359,vLocal.y),smoothstep(.31,.44,vLocal.z+1.296)*(1.-smoothstep(.46,.79,vLocal.z+1.296))*(1.-smoothstep(.19,.62,vLocal.y)));
      // What the road throws up: sills and arches first, then the tail.
@@ -507,6 +532,10 @@ export function finish(stage){
        float felt=fb(vLocal.yz*121.+vLocal.x*33.);
        col+=vec3(.032,.035,.041)*(.51+felt)*(.42+.58*airy);
      }
+     if(k==21||k==12){
+       float scrub=patina.y*smoothstep(.03,.13,abs(vLocal.x));
+       col=mix(col,col*vec3(.76,.79,.83)+.025*env,scrub);
+     }
      if(k==21){
         bool front=wheelState.y>.5;
         float mould=front?texture2D(frontSidewall,vUV).r:texture2D(rearSidewall,vUV).r;
@@ -566,6 +595,8 @@ export function finish(stage){
      col=base*metal+keyTint*direct*(pow(sunR,k==4?73.:28.)*.33+.45*shine);
      if(k==14){
        col+=env*.075+base*.107+keyTint*pow(sunR,29.)*.154*direct;
+       float brakeDust=patina.x*(.47+.53*(1.-smoothstep(.10,.29,length(vLocal.yz))));
+       col=mix(col,vec3(.18,.151,.124)*light,brakeDust*.55);
        // The bevels of the forged spokes carry a thin line of reflected sky.
        if(abs(vLocal.x)<.17&&length(vLocal.yz)<.29&&!line_){
          float edge=pow(1.-cv,2.4);
@@ -694,14 +725,22 @@ export function finish(stage){
        alpha=(.127+.36*f+.09*edge)*glassFade;
        if(vLocal.z< -1.97&&vLocal.y<.46)alpha*=.54;
      }else{
-       env=closeReflection(env,r,fill);
+       env=closeReflection(onScreen(env,r,probeLod),r,fill);
        vec3 skyGlow=mix(vec3(dot(env,vec3(.3,.6,.1))),env,.63);
        // Transmitted cabin light falls quickly into the roof shadow.
-       float glazing=.356+.574*pow(1.-cv,3.43);
-       col=mix(base*vec3(.395,.545,.46),skyGlow,glazing);
-       col+=keyTint*shine*.84;
-       alpha=min(1.,.675+.291*f+.22*water)*glassFade;
-       col+=vec3(.039,.042,.044)*water;
+       // Two unpolarised air/glass interfaces (n=1.52). Oblique
+       // transmission has a longer path through the green laminate.
+       float ct=sqrt(1.-(1.-cv*cv)/2.3104);
+       float fr=.5*(s2((cv-1.52*ct)/(cv+1.52*ct))+s2((ct-1.52*cv)/(ct+1.52*cv)));
+       float faces=2.*fr/(1.+fr);
+       vec3 refracted=refract(-v,n,1./1.52);
+       // A 5 mm laminate displaces the transmitted ray parallel to the pane.
+       vec3 offset=.005*(refracted/max(.25,ct)+v/max(.18,cv));
+       vec3 transmission=textureLod(panorama,normalize(-v+offset/.62),2.6).rgb;
+       vec3 through=(base+.085*transmission)*exp(-vec3(.93,.59,.79)/ct);
+       col=mix(through,skyGlow,.29+.71*faces);
+       col+=keyTint*shine*(.68+.54*faces);
+       alpha=min(1.,.628+.41*faces)*glassFade;
        if(glassFade<.1&&vLocal.z<-.21){
          // Mirror the binnacle, defroster and dash top in the laminated screen.
          vec2 p=vLocal.xy;
@@ -709,9 +748,9 @@ export function finish(stage){
          float ridge=1.-smoothstep(.011,.059,abs(bowl-1.));
          float vent=(1.-smoothstep(.0,.011,abs(p.y-.939+.027*p.x*p.x)))*smoothstep(.25,.36,p.x+.45);
          // As bright as the light that falls on the dash; a low sun on it veils.
-         float lit=.62+.75*fill*(1.-shade)*sat(sun.y*1.8)*(1.-nightfall);
+         float lit=.62+.75*fill*(1.-shade)*sat(sun.y*1.8);
          col=skyTone(.8)*1.15*lit*(.55+.35*ridge)*(1.-.45*vent);
-         alpha=(.040+.055*ridge+.10*pow(1.-cv,3.))*mix(1.,.45,nightfall)*(1.-smoothstep(.94,1.14,p.y))*(1.-.91*shade);
+         alpha=(.040+.055*ridge+.10*pow(1.-cv,3.))*(1.-smoothstep(.94,1.14,p.y))*(1.-.91*shade);
        }
      }
    }else if(k==20){
@@ -832,9 +871,16 @@ export function finish(stage){
    #ifdef FORGING_FADE
    alpha=1.-weight;
    #endif
+   // Reserve negative HDR alpha for visible opaque bodywork. Transparent
+   // glazing keeps its blend factor and the background's motion.
+   #ifdef PLAYER_BODY
+   alpha=-2.;
+   #elif defined(MIRROR_FOREGROUND)
+   alpha=1.;
+   #endif
    gl_FragColor=vec4(col*mix(1.,exposure,.61),alpha);
  }`
- const opaque=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,side:T.DoubleSide})
+ const opaque=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,side:T.DoubleSide,defines:{PLAYER_BODY:1}})
  const glass=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,side:T.DoubleSide,transparent:true,depthWrite:false,forceSinglePass:true})
  glass.forceSinglePass=true
  return {opaque,glass,uniforms,vertexShader,fragmentShader}

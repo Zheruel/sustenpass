@@ -1,4 +1,5 @@
 import * as T from 'three'
+import packs from './survey-index.json' with {type:'json'}
 import {binary} from '../assets.js'
 
 /** The real ground. Aerial photographs and laser heights of the pass by
@@ -48,13 +49,14 @@ export const orthoMap=`
 `
 export class Ortho{
  constructor(stage){
-  this.stage=stage;this.tiles=new Map();this.busy=new Map();this.has=new Int32Array(80).fill(-1);this.queue=[]
+  this.stage=stage;this.tiles=new Map();this.busy=new Map();this.has=new Int32Array(80).fill(-1);this.sources=new Map();this.requests=new Map();this.retry=new Map()
+  packs.forEach((list,i)=>{for(const key of list)this.sources.set(key,i+1)})
   const {renderer:r}=stage,gl=r.getContext()
   const t=this.texture=new T.DataArrayTexture(null,SIZE,SIZE,5)
   t.format=T.RGBAFormat;t.type=T.UnsignedByteType;t.wrapS=t.wrapT=T.RepeatWrapping;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.generateMipmaps=true;t.anisotropy=8;t.source.dataReady=false;t.needsUpdate=true
   r.initTexture(t);this.gl=gl
   stage.u.ortho={value:t};stage.u.orthoHas={value:this.has}
-  ;(stage.alive||=[]).push(()=>this.update())
+  ;(stage.alive||=[]).push((dt,c)=>{if(stage.detail)this.prefetch(c.s,c.direction,c.u);this.update()})
  }
  /** Read a pack: a list of pictures with their place. */
  add(buf){
@@ -65,7 +67,30 @@ export class Ortho{
   }
  }
  /** The ground further up the pass comes while one already drives. */
- load(names){return this.loading=(async()=>{for(const n of names)try{this.add(await binary(n))}catch{}})()}
+ request(id){
+  if(!id||this.requests.has(id)||performance.now()<this.retry.get(id))return
+  // Keep the coarse survey on screen when offline. An interrupted pack can
+  // be retried on the next pass without stalling the frame loop.
+  const began=performance.now()
+  const pending=binary('survey'+id).then(buf=>{
+   this.add(buf)
+   this.transfer=.6*(this.transfer||0)+.4*((performance.now()-began)/1000)
+  }).catch(()=>{
+   this.requests.delete(id);this.retry.set(id,performance.now()+15000)
+  })
+  this.requests.set(id,pending)
+ }
+ prefetch(s,dir,speed=0){
+  if(this.dir===dir&&Math.abs(s-this.station)<120)return
+  this.station=s;this.dir=dir
+  const road=this.stage.road
+  // Include the next corners along the route even on tight switchbacks.
+  const horizon=Math.min(3000,Math.max(1250,Math.abs(speed)*(24+(this.transfer||0)*2)))
+  for(let d=0;d<=horizon;d+=125){
+   const p=road.at(s+dir*d)
+   this.request(this.sources.get((Math.floor(p.x/256)+64)*256+Math.floor(p.z/256)+64))
+  }
+ }
  put(l,i,j,image){
   const {gl,stage:{renderer:r}}=this,p=r.properties.get(this.texture)
   r.state.activeTexture(gl.TEXTURE0);r.state.bindTexture(gl.TEXTURE_2D_ARRAY,p.__webglTexture)
@@ -80,7 +105,7 @@ export class Ortho{
  }
  mark(l,k,id){this.count=(this.count||0)+1;this.has[l*16+k]=id}
  /** Which square belongs in every slot now. What is missing is decoded off
-  * the main thread and put in place, one picture a frame. */
+  * the main thread and put in place, a few pictures per frame. */
  update(all=false){
   const {x,z}=this.stage.camera.position,want=[]
   for(let l=0;l<LEVELS.length;l++){
@@ -89,11 +114,14 @@ export class Ortho{
     const id=(i+64)*256+j+64,k=(j&3)*4+(i&3)
     if(this.has[l*16+k]===id)continue
     if(this.has[l*16+k]!==-1)this.mark(l,k,-1)
-    const key=kind*65536*16+id,blob=this.tiles.get(key);if(!blob)continue
+    const key=kind*65536*16+id,blob=this.tiles.get(key)
+    if(!blob){this.request(this.sources.get(key));continue}
     want.push([Math.hypot((i+.5)*span-x,(j+.5)*span-z)/span+l*.05,l,i,j,k,id,key,blob])
    }
   }
-  want.sort((a,b)=>a[0]-b[0]);let room=all?1e9:1
+  want.sort((a,b)=>a[0]-b[0]);// One mip rebuild covers the whole array. After a jump, group
+  // several completed pages into that same rebuild.
+  let room=all?1e9:want.length>12?4:2
   for(const [,l,i,j,k,id,key,blob] of want){
    const got=this.busy.get(key)
    if(!got){if(this.busy.size<(all?1e9:6)){const e={image:null};this.busy.set(key,e);e.wait=createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'}).then(m=>{e.image=m},()=>{this.tiles.delete(key);this.busy.delete(key)})}}
@@ -105,5 +133,5 @@ export class Ortho{
   this.missing=want.length;return want.length
  }
  /** Everything for this place, before anybody looks. */
- async ready(){await this.loading;for(let n=0;n<40&&this.update(true);n++)await Promise.all([...this.busy.values()].map(e=>e.wait))}
+ async ready(){await Promise.all([this.stage.detail?.ready,this.stage.pages?.ready(),this.stage.terrainStream?.ready()]);this.update();await Promise.all(this.requests.values());for(let n=0;n<40&&this.update(true);n++)await Promise.all([...this.busy.values()].map(e=>e.wait))}
 }

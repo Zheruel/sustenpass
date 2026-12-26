@@ -60,7 +60,14 @@ export function roofs(b,p,verts,roof,paint){
         beam(b,on(x,.153),down(on(x,0),-.22*slope,-.23),.038,.029,char)
       }
     }
+    // Rolled zinc gutter. A dark open channel, rounded lip and folded
+    // seams catch the sun at separate angles along a long eave.
     beam(b,down(a,.109,.127),down(d,.109,.127),.14,.095,tin)
+    beam(b,down(a,.059,.127),down(d,.059,.127),.119,.009,mult(tin,.34))
+    for(let i=2.7;i<span-.24;i+=2.95){
+      const x=add(a,v,i/span)
+      beam(b,down(x,.069,.202),down(x,.151,.202),.039,.016,mult(tin,.62))
+    }
     beam(b,down(a,.064,.209),down(d,.064,.209),.014,.042,bone)
     // Keep the rafter tops seated against the roof deck. A horizontal
     // timber under a deep overhang otherwise ends in mid-air.

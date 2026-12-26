@@ -184,7 +184,7 @@ export function vapour(stage,common,uniforms,count){
    vec3 light=skyLight(vec3(.47,.495,.535))*(.84+.16*cover)*(.70+.24*n.y+.20*(1.-deep*.5))+sunLight(vec3(.59,.56,.51))*glow;
    light=mix(light,vec3(.34,.31,.27)+pool(chainage,travelSide)*vec3(.62,.5,.36),shade);
    vec3 rear=vP-carPos+carFront*2.4-vec3(0.,.6,0.);
-   light+=vec3(.030,.004,.003)*tailGlow*max(nightfall,shade)*exp(-dot(rear,rear)*2.4);
+   light+=vec3(.030,.004,.003)*tailGlow*shade*exp(-dot(rear,rear)*2.4);
    gl_FragColor=vec4(fogged(vTint*light,vP,vDepth)*a,a);
   }`
  })
@@ -260,7 +260,7 @@ export function debris(stage,common,uniforms,count){
    else if(vKind<3.5)a=1.-smoothstep(.35,1.,r);
    else if(vKind<4.5)a=(1.-smoothstep(.4,1.,r))*.62;
    else if(vKind<5.5)a=1.-smoothstep(.5,1.,r);
-   if(a*vFade<.03)discard;
+   if(a*vFade<max(.03,coverageCut))discard;
    if(vKind>4.5&&vKind<5.5){
      vec3 hot=mix(vec3(1.5,.32,.05),vec3(3.4,2.5,1.5),smoothstep(.25,.95,vHeat));
      gl_FragColor=vec4(hot*mix(.25,1.,vHeat)*vTint,a*vFade);return;

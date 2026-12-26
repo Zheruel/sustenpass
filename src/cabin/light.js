@@ -55,7 +55,9 @@ export const cabinLight=`
     float opened=(toScreen+toSide)*mix(.10,1.,smoothstep(.30,.98,local.y));
     vec3 heaven=skyTone(.55);heaven*=heaven;heaven=mix(vec3(dot(heaven,vec3(.25,.6,.15))),heaven,.45);
     vec3 beam=sunTone();beam*=beam;beam=mix(vec3(dot(beam,vec3(.3,.6,.1))),beam,.75);
-    vec3 fromSky=heaven*(.46+5.2*opened)*(1.-.45*nightfall)*(1.-.75*shade);
+    vec3 fromSky=heaven*(.46+5.2*opened)*(1.-.75*shade);
+    vec4 bankLight=roadside(vP,n);
+    fromSky=fromSky*(1.-.26*bankLight.a)+bankLight.rgb*opened*fill*(.3*heaven+.65*beam);
     vec3 fromSun=beam*direct*facing*.82;
     // Sun on dash and door lights the rest of the cabin from below.
     fromSky+=beam*.075*(1.-shade)*fill*(1.-.5*N.y);
@@ -69,6 +71,11 @@ export const cabinLight=`
       // edges, and strokes where a hand went over it.
       float variance=(k==30?.62:k==37?.90:.80);
       float bloom=pow(1.-cv,2.6)*(k==37?.55:1.);
+      // Brushing the pile rotates the broad highlight along each stroke.
+      float sweep=.5+.5*sin(thread.x*61.+fb(thread*12.)*7.);
+      float fibre=pow(sat(1.-abs(dot(N,normalize(vec3(.3+sweep,.37,1.))))),3.);
+      rad+=base*light0*(.065+.18*bloom)*fibre;
+      rad*=1.+.11*(sweep-.5)*fibre*att;
       rad*=variance*(1.+nap*(k==37?.9:1.25)*(.55+.9*cv));
       rad=sqrt(rad*rad+mix(base*base,vec3(.16),.35)*light0*light0*bloom*.55*(1.+nap)+beam*direct*(pow(sunR,5.)*.006+rim*.030));
       if(k==35||k==37){
@@ -84,6 +91,8 @@ export const cabinLight=`
       float skin=(pow(abs(cell),.5)-.36)*att;
       rad*=1.+grain*.184+.174*cell*att;
       rad*=.97+.07*skin;
+      float crease=abs(fb(thread*96.)-.5);
+      rad*=1.-.12*(1.-smoothstep(.01,.08,crease))*att;
       // Hide mirrors broadly and weakly, the pores break it up.
       clear=aperture*(.115+.42*grazing)*(1.+.28*skin*att+.30*grain)*sqrt(smoothness);
       clear=sqrt(clear*clear+beam*direct*(lobe*.045+pow(sunR,135.)*.10)*smoothness*(1.+1.6*cell*att));
@@ -95,10 +104,11 @@ export const cabinLight=`
         float weave=t<2.?.67:1.21;
         weave+=.21*sin(uv.x*6.2832-t*.91);
         rad*=mix(1.,weave,1./(1.+dot(fwidth(uv),fwidth(uv))));
-        clear=aperture*(.229+.55*grazing)+keyTint*direct*.34*pow(sunR,185.);
+        float twill=mix(1.,t<2.?.72:1.28,1./(1.+dot(fwidth(uv),fwidth(uv))));
+        clear=aperture*(.229+.55*grazing)*twill+keyTint*direct*.34*pow(sunR,155.*twill);
       }else{
         float knurl=1.;
-        float brush=.93+.16*att*(.6*noise(vLocal.yz*vec2(2734.,37.))+.4*noise(vLocal.xy*vec2(31.,1900.)));
+        float brush=.93+.24*att*(.6*noise(vLocal.yz*vec2(2734.,37.))+.4*noise(vLocal.xy*vec2(31.,1900.)));
         if(k==31){
            vec2 st=vUV*vec2(31.,6.);
            float grid=cos((st.x+st.y)*6.2832)*cos((st.x-st.y)*6.2832);
@@ -138,10 +148,10 @@ export const cabinLight=`
        rad=base*(.88+.113*light0);
        night=1.-.18*shade;
     }
-    // After sunset and in a tunnel the instruments light the cabin: the dials
+    // In a tunnel the instruments light the cabin: the dials
     // in white on the wheel, the hands and the roof, the map in blue-green
     // on the console, and two thin lines of light in the doors.
-    float eve=max(shade,nightfall);
+    float eve=shade;
     vec3 lit_=vec3(0.);
     if(eve>.02){
       vec3 a=vec3(-.366,.835,-.83)-local,b=vec3(.03,.785,-.80)-local;

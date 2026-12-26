@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {shader,vec,rand} from './graphics.js'
+import {readScans,treeRoots} from './world/outcrops.js'
 import {rockVisibility} from './world/visibleRocks.js'
 import {groups} from './verge.js'
 import {grainy} from './world/land.js'
@@ -47,7 +48,11 @@ const stoneF=grainy+`
     if(dot(n,to)<0.)n=-n;
     vec3 q0=dFdx(vP),q1=dFdy(vP);vec2 s0=dFdx(vUV),s1=dFdy(vUV);
     vec3 T=normalize(q0*s1.y-q1*s0.y+n*1e-5),B=normalize(q1*s0.x-q0*s1.x+n*1e-5);if(dot(cross(q0,q1),n)*(s0.x*s1.y-s0.y*s1.x)<0.){T=-T;B=-B;}
+    #ifdef FRACTURE
+    vec3 norm=normalize(mix(n,normalize(cross(q0,q1)),.27));
+    #else
     vec3 m=texture2D(stonesN,vUV).rgb*2.-1.,norm=normalize(n+(T*m.x-B*m.y)*1.15);
+    #endif
     // Boulders of the pass: grey gneiss, pale lichen, moss where it is low.
     vec3 scan=texture2D(stones,vUV).rgb;float g=dot(scan,vec3(.31,.52,.17));
     vec2 q=vP.xz*.9+vP.y*.7;float grain=dot(texture2D(rock,q).rgb,vec3(.31,.52,.17)),patch_=nz(vP.xz*1.9+vP.y*2.3);
@@ -99,6 +104,11 @@ function geometry([v,i]){
 }
 export function scree(stage,data){
  const register=rockVisibility(stage)
+ const scans=readScans(data.outcrops)
+ treeRoots(stage,new Float32Array(data.forest),scans)
+ const split=shader(stage.u,stoneF,stoneV,{defines:{FRACTURE:1}})
+ split.uniforms={...stage.u,stones:stage.u.outcrops}
+ stage.outcropCount=0
  const stone=shader(stage.u,stoneF,stoneV)
  const rockTypes=data.stones.map(types=>types.map(geometry))
  streamStones(stage,rockTypes,shader(stage.u,stoneF,stoneV,{defines:{STREAM:1}}))
@@ -117,7 +127,10 @@ export function scree(stage,data){
       const group=levels[j]
       if(!group.length)continue
       const type=(idx+j)%4
-      const mesh=new T.InstancedMesh(rockTypes[type][j],stone,group.length)
+      // Reuse the measured locations, sizes and collision envelopes.
+      const slab=coarse&&j===0&&type===3
+      if(slab)stage.outcropCount+=group.length
+      const mesh=new T.InstancedMesh(slab?scans[0]:rockTypes[type][j],slab?split:stone,group.length)
       for(let ii=0;ii<group.length;ii++){
         const i=group[ii]
         const seed=(points[i+3]>>8)/256
@@ -132,7 +145,7 @@ export function scree(stage,data){
         mesh.setMatrixAt(ii,m.compose(v,q,k))
       }
       mesh.computeBoundingSphere()
-      register(mesh)
+      register(mesh,j<2&&!slab?rockTypes[type][j+1]:null,j===0?122:52)
       const s=mesh.boundingSphere
       if(coarse)mesh.layers.enable(1)
       mesh.matrixAutoUpdate=false

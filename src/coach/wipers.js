@@ -1,12 +1,11 @@
 import * as T from 'three'
 import {add} from '../graphics.js'
-import {mix} from '../route.js'
 import {Kit,plus,cross,normalize,BLACK,RUBBER,ink,black} from '../model.js'
 import {canopy} from './roof.js'
 import {hoodBack} from './bonnet.js'
 import {cowl} from './sections.js'
 import {deep,times} from './curves.js'
-import {blades,bladeLine,tilt,run,motor} from './sweep.js'
+import {blades,bladeLine,tilt,run} from './sweep.js'
 
 // Intersect a normal to the drawing plane with the same cubic sections as
 // the laminated glass. The bowed screen would otherwise poke through the
@@ -82,37 +81,13 @@ function assembly(position){
  return kit
 }
 
-// Sample the flexible parts once and interpolate the two enclosing poses.
-// The cabin, photo mode, exterior and shadow all see this same geometry.
-export function wipers(stage,ext,material){
- const count=26,poses=[],turn=motor(),state=stage.optics.u.wiper.value
+// The blades stay parked against the glass.
+export function wipers(ext,material){
  const mesh=assembly(0).build(ext,material)
  mesh.name='windscreen wipers'
  const g=mesh.geometry
  g.scale(.001,.001,.001)
  g.boundingSphere.set(new T.Vector3(0,1.04,-.62),.91)
- const {position,normal}=g.attributes
- for(const a of [position,normal])a.setUsage(T.DynamicDrawUsage)
+ const {position}=g.attributes
  g.setAttribute('ambient',new T.BufferAttribute(new Uint8Array(2*position.count).fill(211),2,true))
- poses[0]=[position.array.slice(),normal.array.slice()]
- function pose(i){
-   if(!poses[i]){
-     const k=assembly(i/count)
-     poses[i]=[Float32Array.from(k.p,x=>x*.001),new Float32Array(k.n)]
-   }
-   return poses[i]
- }
- let previous=0
- return function wipe(c){
-   turn(state,c.time,stage.u.rain.value,c.shelter)
-   if(previous===state.x)return
-   previous=state.x
-   const x=count*state.x,i=Math.min(count-1,Math.floor(x)),t=x-i
-   const a=pose(i),b=pose(i+1)
-   for(const [j,attr] of [position,normal].entries()){
-     const out=attr.array,start=a[j],end=b[j]
-     for(let k=0;k<out.length;k++)out[k]=mix(start[k],end[k],t)
-     attr.needsUpdate=true
-   }
- }
 }

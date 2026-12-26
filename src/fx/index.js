@@ -202,7 +202,6 @@ export class Effects{
  }
  /** Whether this place is wet, much as the road shader paints it. */
  wet(s,l,width,p,y){
-  const pour=this.stage.u.rain.value;if(pour>.3)return pour*.8
   const side=l<0?p.left:p.right,edge=width-Math.abs(l)
   if(edge<0||edge>1.5||side!==5&&!((side===4||side===3)&&y>1300))return 0
   const a=Math.sin(s*.153+(l<0?0:4))*.5+Math.sin(s*.061+1.7)*.5
@@ -248,6 +247,13 @@ export class Effects{
   if(c.playback)this.grime=grime
   this.heat=t.heat
   const {kit}=this.stage
+  if(kit&&!c.playback&&dt>0&&this.stage.shown){
+   const deposits=kit.uniforms.patina.value,metres=Math.abs(c.u)*dt
+   const slip=Math.min(1,Math.abs(c.slipR||0)+Math.abs(c.slipF||0)+Math.abs(c.skid||0))
+   deposits.x=Math.min(1,deposits.x+metres*(c.brake||0)*(.00024+.00033*t.heat[0]))
+   deposits.y=Math.min(1,deposits.y+metres*(.000009+.00024*slip))
+   this.grime=Math.min(.85,this.grime+metres*(.000006+.000024*slip))
+  }
   if(kit){this.u.tailGlow.value=kit.uniforms.braking.value;kit.uniforms.discHeat.value.set(t.heat[0],t.heat[1]);kit.uniforms.dirt.value=this.grime}
   this.flame.update(c,dt,this)
   this.u.clock.value=this.clock

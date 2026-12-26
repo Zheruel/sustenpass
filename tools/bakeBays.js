@@ -8,7 +8,6 @@ export async function bakeBays(game,places){
  game.freeze=true
  stage.fit.hold=true
  stage.economy(0)
- Object.defineProperty(play.day,'auto',{get:()=>false,set(){},configurable:true})
  play.garage.light=play.moodNow='morning'
  await stage.mood('morning')
  const w=384,h=192,n=4,m=6

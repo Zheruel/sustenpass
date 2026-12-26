@@ -39,7 +39,7 @@ export class Sound {
  constructor(){
    this.params=idleState();this.params.start=1
    this.listener=null;this.flow=0;this.rate=1
-   loadRecordings().then(bank=>{this.bank=bank;this.attach()})
+   this.recordings=()=>loadRecordings().then(bank=>{this.bank=bank;this.attach()})
    this.context=null;this.node=null;this.enabled=false;this.kind=''
    // Allocate during loading. Only a user gesture connects the output.
    this.prepare()

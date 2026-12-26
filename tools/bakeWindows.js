@@ -62,7 +62,6 @@ export async function bakeWindows(game){
  game.freeze=true
  stage.fit.hold=true
  stage.economy(0)
- Object.defineProperty(play.day,'auto',{get:()=>false,set(){},configurable:true})
  play.garage.light=play.moodNow='morning'
  await stage.mood('morning')
  const {width:w,height:h,columns:n,rows:m,gutter,offset,low,high}=paneAtlas

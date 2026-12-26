@@ -2,13 +2,13 @@
 // many rounds, best kept: the gaps between a busy neighbour's work are short.
 // Run through gpu.sh. node tools/worldcost.mjs '{"name":"js, on is true before"}' [stations] [rounds]
 // SIZE=320x180 leaves almost only what does not depend on the picture size.
-// MOOD=rain|mist|golden… measures in that weather.
+// MOOD=morning|mist|golden… measures in that light.
 // BASE=url measures a second server in the same rounds. The first tab reads 0.3
 // to 0.5 ms high: run the same build against itself, or swap the two, to know.
 import {test} from './browser.mjs'
 const cases=process.argv[2]?JSON.parse(process.argv[2]):{all:''},places=(process.argv[3]||'300,0 840,0 1500,0 3480,2 5200,0 8000,0 11300,0 14400,0 16000,0').split(' ').map(p=>p.split(',').map(Number)),rounds=+(process.argv[4]||30)
 const prepare=page=>page.evaluate(async(SIZE,MOOD)=>{
- const g=susten.game,st=g.stage,r=st.renderer,gl=r.getContext(),px=new Uint8Array(4);susten.freeze=true;st.fit.hold=true;st.economy?.(0);g.awake?.(true);g.life&&(g.life.wait=1e9);if(MOOD){const d=g.day;Object.defineProperty(d,'auto',{get:()=>false,set(){},configurable:true});await st.mood(MOOD);g.moodNow=MOOD}
+ const g=susten.game,st=g.stage,r=st.renderer,gl=r.getContext(),px=new Uint8Array(4);susten.freeze=true;st.fit.hold=true;st.economy?.(0);g.awake?.(true);g.life&&(g.life.wait=1e9);if(MOOD){g.garage.light=MOOD;await st.mood(MOOD);g.moodNow=MOOD}
  r.setSize(...(SIZE||[1920,1080]),false);st.camera.aspect=16/9;st.camera.updateProjectionMatrix()
  const end=()=>{r.setRenderTarget(null);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px)}
  window.goto=(s,m)=>{g.mode=m;g.jump(s,1,20,g.line[s]);for(let i=0;i<8;i++)g.frame(1/60);end()}

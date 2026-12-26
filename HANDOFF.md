@@ -9,7 +9,7 @@ Everything is in `src/play/`. `main.js` builds the world, creates `Game` and run
 | `game.js` | `Game`: state (`drive`, `book`, `film`, `photo`), keys, rewind and the tap on R, one `frame(dt)`. `window.susten.game` in the console. |
 | `session.js` | Reads the drive, also in Node: bends and how well they went, the eleven stretches, whole trips. `session.feel` is flow from 0 to 1, smoothed. Events: `bend chapter arrive place able`. |
 | `rhythm.js` | The row of good things, the push out of a bend, personal bests, and what a rewind has to put back. Events: `link end best sling`. |
-| `day.js` | Light by place. Calls `stage.mood(name, seconds)` in the tunnel at 9.1 km and `stage.moods.between('golden','dusk',f)` on the way down. |
+| `../fx/mood.js` | `Game.mood` applies the daylight preset from the garage on load or when the driver changes it. |
 | `garage.js` | What there is to choose, and what was chosen. |
 | `hud.js` | Dial, row, map, one line of text. |
 | `book.js` | The pause: road, garage, settings. |
@@ -48,7 +48,7 @@ After changes to the road, its edges or `dynamics.js`, run `node tools/line.mjs`
 
 ## Sharpness
 
-`Fit` times a few frames behind the loading screen, picks a picture size and then watches the pace. 60 fps comes first. It changes size at cuts, stops, tunnels and menus. Only a badly late picture changes at once. The steps are in `STEPS`, from 8.3 to 0.46 megapixels. The last ones also halve edge samples and the mirror's rate, then shorten grass and coarsen the near shadow.
+`Fit` times a few frames behind the loading screen, picks a picture size and then watches the pace. 60 fps comes first. It changes size at cuts, stops, tunnels and menus. Sustained misses or predicted heavy sections can trigger a change while driving. The steps are in `STEPS`, from 8.3 to 0.46 megapixels. The last ones also halve edge samples and the mirror's rate, then shorten grass and coarsen the near shadow.
 
 The game measures itself at the opening, which is cheaper than the heaviest places. `HARD = 1.5` in `fit.js` covers that. If a new shader makes one place much heavier, run `node tools/cost.mjs` and raise it.
 
@@ -67,8 +67,7 @@ The page opens on the parked car at 300 m, silent, with the title. The first tou
 
 Light and car:
 1. Drift smoke hides the car for as long as the slide lasts. It should stay behind and beside it.
-2. At dusk the tail lights turn that smoke bright pink.
-3. `car.js` still takes the car's shadow from `rival.bin` (2.6 MB, 1 of its bodies). `optical.js` still asks for `stage.rivals`.
+2. `car.js` still takes the car's shadow from `rival.bin` (2.6 MB, 1 of its bodies). `optical.js` still asks for `stage.rivals`.
 
 Sound: `voices.js`, and the rival voices in `engine.js`, are not called any more.
 

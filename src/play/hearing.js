@@ -33,6 +33,12 @@ export class Hearing{
    * or null for the driver. dt: seconds of driving, not of watching. */
   update(car,view,dt,paused,{at=null,cut=false,rate=1,flow=0}={}){
     const {audio}=this,h=this.heard?.of===car?this.heard:this.heard=Object.assign(Object.create(car),{of:car})
+    if(audio.enabled&&this.g.stage.world&&car.path&&
+       (cut||h.facing!==car.direction||Math.hypot(car.x-h.probeX,car.z-h.probeZ)>3)){
+      h.facing=car.direction;h.probeX=car.x;h.probeZ=car.z
+      h.returnL=reflector(this.g.stage.world,car,-car.direction)
+      h.returnR=reflector(this.g.stage.world,car,car.direction)
+    }
     // The joints in the tarmac are smaller than the ones on bridges.
     h.jolt=Math.max(car.jolt||0,(car.seam||0)*.55)
     this.ear.update(at,dt,cut);audio.rate=clamp(rate,.25,1);audio.flow=clamp(flow,0,1)
@@ -90,4 +96,17 @@ export class Hearing{
     if(this.g.film.director.moving)return 0
     return car.u*((cam.position.x-car.x)*Math.cos(car.yaw)+(cam.position.z-car.z)*Math.sin(car.yaw))/Math.max(1,distance)
   }
+}
+
+// Search along the road normal for terrain rising above the exhaust.
+// Interpolate the crossing to avoid discrete jumps between range samples.
+export function reflector(world,c,side){
+ const p=c.path
+ let prev=0,last=-1
+ for(const d of [5,8,13,21,34,55,80]){
+   const y=world.land(c.x-p.sn*d*side,c.z+p.c*d*side)-c.y-1.5-.09*d
+   if(y>0)return prev+(d-prev)*(-last)/(y-last)
+   prev=d;last=y
+ }
+ return 80
 }

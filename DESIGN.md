@@ -10,7 +10,7 @@ Version 2 first had rivals, races, ramps and levels. All of that is in the tag `
 
 **That bend again.** Tap **R** and the car is back before the brakes of the last bend, rolling, in under a second. Then one line says how much quicker you were. Holding R winds the tape back by hand, up to twenty seconds. Mistakes are free, so people try things.
 
-**The day goes with the drive.** Morning in the valley. Behind the dark tunnel at 9 km it is a golden afternoon. On the way down the sun goes, metre by metre, and Gadmen is reached at dusk. Then it is morning again.
+**The driver chooses the light.** Daylight stays steady from Gadmen to the summit and back. Morning mist and golden hour are optional. Headlights come on in the tunnels.
 
 **The row.** Good things in a row are counted: clean bend, long drift, close to the rock, high speed. A small number beside the dial, gone when nothing happens. A crash ends it. No points.
 

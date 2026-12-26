@@ -17,7 +17,6 @@ import {Wander} from './wander.js'
 import {Arrival} from './arrival.js'
 import {Garage,SHARK} from './garage.js'
 import {Rhythm} from './rhythm.js'
-import {Day} from './day.js'
 import {Jingle} from './jingle.js'
 import {Folk} from './folk.js'
 import {CHAPTERS,gate,nextChapter} from './chapters.js'
@@ -54,14 +53,15 @@ export class Game{
     c.field=stage.world;c.folk=stage.world&&new Folk(stage.world,road)
     this.session=new Session(road,this.plans,store,(type,e)=>this.on(type,e))
     this.rhythm=new Rhythm({road,c,session:this.session,plans:this.plans,store,say:(type,e)=>this.on(type,e)})
-    this.garage=new Garage();this.day=new Day(this)
+    this.garage=new Garage()
     this.tape=new Tape();this.tape.road=road;this.past=this.tape.actor(road);this.rew=null;this.slow=0
     this.rig=new Rig(stage,road);this.hud=new Hud(road)
     this.guide=new Guide(stage,road,pace.line,this.plans)
     this.rumble=new Rumble();this.hearing=new Hearing(this);this.jingle=new Jingle(audio)
     this.shown=Object.create(c);this.cabin=Object.create(this.shown);this.seen=this.shown
     this.state='drive';this.mode=0;this.pilotOn=false;this.info=false
-    this.options={line:0,display:0,assist:1,manual:false,view:0,...store.get('options',{})}
+    this.options={upscale:0,line:0,display:0,assist:1,manual:false,view:0,...store.get('options',{})}
+    stage.fit.upscale=this.options.upscale
     // The car drives differently since version 3: everyone starts in Sport.
     if(this.options.car!==3)Object.assign(this.options,{car:3,assist:1})
     // What only the older versions knew.
@@ -72,7 +72,7 @@ export class Game{
     this.hands=new Hands();this.wander=new Wander(this);this.arrival=new Arrival(this);this.quiet=0;this.opening=false;this.begun=0
     this.lessons={told:store.get('lessons',{}),next:0}
     this.film=new Film(this,data);this.photo=new Photo(this);this.book=new Book(this)
-    this.wear();this.moodNow='morning';if(!this.day.auto)this.mood(this.garage.light)
+    this.wear();this.moodNow='morning';this.mood(this.garage.light,.8)
     inputs.onPad=button=>this.padButton(button);this.touch=inputs.touch=new Touch(this)
   }
   get paused(){return this.state!=='drive'}
@@ -97,16 +97,20 @@ export class Game{
   }
   mood(name,seconds=0){
     if(!this.stage.mood||name===this.moodNow)return
-    this.moodNow=name;Promise.resolve(this.stage.mood(name,seconds)).catch(()=>{this.moodNow='morning'})
+    this.moodNow=name
+    Promise.resolve(this.stage.mood(name,seconds)).catch(()=>{
+      if(this.moodNow!==name)return
+      this.moodNow='morning'
+      this.garage.put('light','morning')
+      this.stage.mood('morning',.8)
+      this.hud.say('Could not load this light. Using daylight.',3200)
+    })
   }
   /** Put the car somewhere. Everything that remembers a path is told. */
   jump(s,dir=1,velocity=0,lateral=dir*1.48){
     this.arrival.leave();this.awake(true)
-    const far=Math.abs(s-this.c.s)>600
     this.c.reset(s,dir,velocity,lateral);this.c.damage.clear();this.c.edges.mend()
     this.landed();this.session.moved(this.c);this.rhythm.fresh()
-    // Up again from home is a new morning.
-    if(far||dir>0&&s<900&&this.day.phase)this.day.place(s,dir)
   }
   landed(){
     this.heading=undefined;this.rew=null;this.redone=null;this.mapTill=performance.now()+5000
@@ -168,7 +172,7 @@ export class Game{
   forget(){
     const {session:s,rhythm:r}=this
     Object.assign(s,{records:{},full:{},places:[],able:false,skill:0});for(const d of [1,-1])s.known[d].fill(0)
-    r.best={speed:0};this.garage.clear();this.wear();this.day.place()
+    r.best={speed:0};this.garage.clear();this.wear();this.mood(this.garage.light,.8)
     this.guideDir=0;this.lessons.told={};this.basic=null;this.remember()
   }
   cycle(name,list){
@@ -338,7 +342,7 @@ export class Game{
   }
   advance(dt){
     if(this.state!=='drive'||this.rew)return
-    const {c,rhythm}=this,time=c.time;c.wetGrip=1-.20*this.stage.u.rain.value
+    const {c,rhythm}=this,time=c.time
     c.step(this.arrival.holds?PARKED:this.pilotOn?this.pilot.command(c):this.controls,dt)
     // The road ends reset the car on their own.
     if(c.time<time){this.landed();this.session.moved(c);rhythm.fresh()}
@@ -416,7 +420,7 @@ export class Game{
       const strength=(1-session.knowledge(dir,b.id))*smooth(3.1,2.1,lead)*(1-smooth(-6,8,gone))*smooth(.86,1.06,c.u/b.v)
       this.advice={bend:b,strength,over:gone>0?0:c.u/1.12/Math.max(1,this.plans[dir].speed[clamp(Math.round(c.s+dir*(2+c.u*.3)),0,this.road.end)])}
     }
-    this.teach(c,dt);this.basics(c,dt);this.day.step(this.c,dt)
+    this.teach(c,dt);this.basics(c,dt)
   }
   frame(dt){
     const {c,stage,shown,cabin}=this,now=performance.now()
@@ -437,7 +441,7 @@ export class Game{
     if(live)this.arrival.frame(dt)
     const wander=this.wander.active,step=live?dt*this.pace:0
     if(wander)this.wander.frame(body,step)
-    else{this.rig.update(body,step,this.mode,this.inputs);this.wander.settle(body,step)}
+    else{this.rig.update(body,step,this.mode,this.inputs,this.options.steady);this.wander.settle(body,step)}
     if(live&&wander!==this.away){this.away=wander;document.getElementById('overlay').classList.toggle('away',wander)}
     this.hearing.update(rew?this.past:c,wander?0:this.mode,dt,!live||document.hidden||this.opening,{flow:this.session.feel})
     if(live&&!rew)this.follow(shown,step)

@@ -4,7 +4,7 @@ import {clamp,mix,angle} from '../route.js'
 
 /** Everything the car, the cameras and the sound need to live a moment
  * again. A fixed ring, written forty times a second, never reallocated. */
-const SMOOTH=['x','y','z','s','lateral','u','v','r','ax','ay','pitch','roll','bob','grade','bank','steer','steerRear','rpm','throttle','brake','gasLoad','skid','wheelSpin','wheelSpeed','slide','rough','snow','impact','scrape','thud','jolt','seam','tc','abs','esc','slipF','slipR','travel','sport','hand','pop','blip','drift','hop','vy','steerInput','odometer','runtime','coolant','oil','range']
+const SMOOTH=['x','y','z','s','lateral','u','v','r','ax','ay','pitch','roll','bob','grade','bank','steer','steerRear','rpm','throttle','brake','gasLoad','skid','wheelSpin','wheelSpeed','slide','rough','snow','impact','scrape','thud','jolt','seam','tc','abs','esc','slipF','slipR','scrubF','scrubR','tyrePan','travel','sport','hand','pop','blip','drift','hop','vy','steerInput','odometer','runtime','coolant','oil','range']
 const STEP=['gear','limiter','shiftSerial','direction','assist','auto','contact','paddle','away']
 const EXTRA=['yaw','m0','m1','m2','m3','cut','hf','ht','hm','ha','hr','hq','un','ls','lt','lm','lh','a0','a1','a2','a3','h0','cx','cy','cz','q0','q1','q2','q3','v0','v1','v2','w0','w1','w2']
 const POSE=['cx','cy','cz','q0','q1','q2','q3','v0','v1','v2','w0','w1','w2']

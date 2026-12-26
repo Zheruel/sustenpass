@@ -5,8 +5,8 @@ import path from 'node:path'
 const port=+(process.env.STATIC_PORT||5185)
 export const domain='http://127.0.0.1:'+port
 export const nested='/archive/demo/swiss-west/'
-export async function server(){
- const root=path.resolve('dist')
+export async function server(directory='dist'){
+ const root=path.resolve(directory)
  const mime={'.html':'text/html; charset=utf-8','.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.css':'text/css','.js':'text/javascript'}
  const web=createServer(async (req,res)=>{
   let url=decodeURIComponent(new URL(req.url,domain).pathname)

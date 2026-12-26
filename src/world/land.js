@@ -2,6 +2,7 @@ import {trackSurface} from './approaches.js'
 import {hardstandingGLSL,trackGLSL} from './hardstanding.js'
 import {coverMap,waterLight} from '../water.js'
 import {tone} from './tone.js'
+import {pageShader} from './pages.js'
 import {orthoMap} from './ortho.js'
 
 /** What grows and lies where. The land shader, the grass and the flowers all
@@ -19,12 +20,32 @@ export const grainy=`
  // the same one. Only for what is in the shade already.
  float dapple(vec3 p,float vis){
   float far=distance(p.xz,cameraPosition.xz);
-  if(vis>.6||far>150.||nightfall>.02)return vis;
+  if(vis>.6||far>150.)return vis;
   float wood=textureLod(canopy,(p.xz+vec2(4608.,2304.))/vec2(7680.,3072.),0.).g;
   if(wood<.03)return vis;
   vec2 q=p.xz-sun.xz/max(.2,sun.y)*p.y;
+  // A breeze shifts fine gaps in a crown without moving the whole shadow.
+  q+=vec2(.12,.068)*sin(t*1.72+dot(q,vec2(.81,.43)));
   float gap=smoothstep(.54,.64,textureLod(soil,vec3((q*.13+3.)*.0078125,6.),0.).r)*smoothstep(.42,.58,textureLod(soil,vec3((q*.7+11.)*.0078125,6.),0.).r);
   return max(vis,gap*smoothstep(.03,.25,wood)*(1.-smoothstep(90.,150.,far)));
+ }
+ // The same folded beds cross mountains, road cuttings and fallen blocks.
+ // Distances are in world metres. Keep a blurred vein when its edge is
+ // smaller than a pixel, then let the larger beds take over on the skyline.
+ void foliation(vec3 p,float d,float strength,inout vec3 colour,inout vec3 normal){
+  vec3 dip=normalize(vec3(-.278,1.,.181));
+  vec2 section=vec2(dot(p,vec3(.62,.17,.76)),dot(p,dip));
+  float warp=nz(section*.044)-.5,vein_=section.y+warp*1.48;
+  float outer=sin(vein_*.342+warp*.9);
+  float near_=1.-smoothstep(24.,138.,d);
+  float fine_=near_*(nz(section*vec2(.91,2.13)+warp)-.5);
+  float seam_=sin(vein_*3.59+fine_+.75*outer);
+  float fracture_=1.-smoothstep(.0,.13+.003*d,abs(seam_+.27*outer));
+  float quartz=smoothstep(.71,.97,seam_+.20*fine_)*(.5+.5*outer);
+  vec3 patina_=mix(vec3(.91,.952,1.04),vec3(1.09,1.012,.887),smoothstep(-.7,.74,outer));
+  colour*=mix(vec3(1.),patina_*(1.+near_*(.18*quartz-.31*fracture_+.14*fine_)),strength);
+  vec3 across_=dip-normal*dot(normal,dip);
+  normal=normalize(normal+across_*strength*(.12*outer+near_*(.17*seam_+.21*fine_)));
  }
  // Fields. x: light or dark, y: mown strips, z: how rich in flowers.
  vec3 sward(vec2 p,float high){
@@ -47,7 +68,7 @@ export const bloom=grainy+`
   float a=drift(p,0.),b=drift(p,1.)*.85,c=drift(p,2.)*.7,d=drift(p,3.)*.8,n=a+b+c+d;
   n*=.28+1.35*rich;return vec4((flowerTone(0.,high)*a+flowerTone(1.,high)*b+flowerTone(2.,high)*c+flowerTone(3.,high)*d)/max(a+b+c+d,.001),min(1.,n));
  }`
-const hills=grainy+orthoMap+`
+const hills=grainy+orthoMap+pageShader+`
  uniform sampler2D valley,slopes;
  const vec3 LUMA=vec3(.2126,.7152,.0722);
  vec3 woodland(vec2 p,float d){
@@ -70,7 +91,6 @@ const hills=grainy+orthoMap+`
  }
  float sunlight(vec3 p,vec3 n,float d,float sunAccess){
   float direct=d<570.?shadeFor(p,n,sunAccess):smoothstep(.04,.96,sunAccess);
-  if(nightfall>.3&&p.y>2250.)direct+=texture2D(relief,(p.xz+vec2(10000.,7000.))/vec2(20000.,16000.)).g*cloudShade(p)*smoothstep(.3,1.,nightfall)*smoothstep(2250.,2950.,p.y)*8.5;
   return direct;
  }`
 
@@ -114,6 +134,8 @@ export const classify=hills+hardstandingGLSL+`
  Land survey(vec3 p,inout vec3 n,float edge,float d){
   Land g;vec2 uv=(p.xz+vec2(10000.,7000.))/vec2(20000.,16000.);
   g.raw_=texture2D(valley,uv).rgb;
+  vec3 slopeData=texture2D(slopes,uv,-.38).rgb;
+  detailSurvey(uv,g.raw_,slopeData);
   // A point of the photo is half a metre of soft blur. Its borders are torn
   // the way grass and stones tear them.
   vec2 lie=sideOf(p,n),torn=(vec2(nz(lie*1.7),nz(lie*1.7+37.))-.5)*2.1;
@@ -122,7 +144,7 @@ export const classify=hills+hardstandingGLSL+`
   float outside=smoothstep(.467,.5,max(abs(uv.x-.5),abs(uv.y-.5)));
   vec3 mesh=n;
   if(outside<1.){
-   vec3 s=texture2D(slopes,uv,-.38).rgb;g.hollow=(s.b-.5)*(1.-outside);
+   vec3 s=slopeData;g.hollow=(s.b-.5)*(1.-outside);
    vec2 q=(s.rg*2.-1.)*1.02;
    vec4 r=orthoRelief(p.xz);float near=0.;
    // Laser heights know every ledge. Beside the road the land was cut anew.
@@ -258,6 +280,12 @@ void main(){
  }
  if(k.wood>.05&&d<420.){
   vec3 f=soil2(NEEDLES,g/2.2,gl)*vec3(.98,1.,.86);
+  if(d<48.){
+    vec2 p=mat2(.31,-.17,.17,.31)*g;
+    vec2 q=abs(fract(p*.5)*2.-1.)*.48+.51;
+    vec3 litter=textureGrad(soil,vec3(q,12.),dFdx(p)*.48,dFdy(p)*.48).rgb;
+    f=mix(f,litter*vec3(.76,.81,.65),(.29+.46*patchy)*(1.-smoothstep(20.,48.,d)));
+  }
   base=mix(base,mix(f,vec3(.17,.215,.10)*(.6+.8*clump),smoothstep(.42,.62,clump*.5+patchy*.6)),smoothstep(.08,.6,k.wood)*.8*(1.-k.rock)*(1.-smoothstep(120.,420.,d)));
  }
  if(k.loose>.03&&d<260.){
@@ -326,6 +354,25 @@ void main(){
   float exposed=max(max(stone,1.-smoothstep(.48,.83,n.y)),upper*(1.-grass)*.78);
   float ledge=smoothstep(.42,.82,exposed+.16*recess);
   float drift=k.snow*smoothstep(.39,.77,n.y-.15*recess);
+  // A finer band of tilted strata on exposed peaks. Track the screen
+  // footprint through the mip chain to avoid glitter at the skyline.
+  float seams=smoothstep(280.,930.,d)*exposed*(1.-drift);
+  if(seams>.02){
+   vec4 stonework=outcrop(rockPos/89.+vec3(.17,.61,.09),plane,STRATA);
+   facets+=.37*seams*stonework.xyz;
+   recess+=.48*seams*stonework.w;
+   base*=1.-.16*seams*smoothstep(.19,.62,-recess);
+  }
+  // The lee side of a slab is cooler and retains small ribbons of snow.
+  // Read the same bed on its sunward side to shadow tightly packed ledges.
+  if(seams>.04){
+   vec3 driftDir=vec3(sun.x+.092*sun.y,sun.y-.154*sun.x+.091*sun.z,sun.z+.13*sun.y);
+   float lip=outcrop((rockPos+driftDir*6.)/514.,plane,STRATA).w-beds.w;
+   float shadeLip=smoothstep(.08,.51,lip)*seams;
+   base*=mix(vec3(1.),vec3(.72,.79,.87),shadeLip);
+   drift=max(drift,smoothstep(2410.,2820.,y)*smoothstep(.42,.71,n.y)
+          *smoothstep(.31,.62,lip-.38*recess)*(.48+.52*k.snow));
+  }
   float weight=ridge*mix(.39,.89,exposed)*(1.-.84*drift);
   bump=normalize(bump+weight*.89*(facets-n*dot(n,facets)));
   detail*=1.+weight*clamp(.49*recess+.27*k.hollow,-.48,.43);
@@ -342,6 +389,17 @@ void main(){
   k.snow=mix(k.snow,drift,smoothstep(195.,540.,d));
  }
  base*=clamp(detail,.25,2.1);
+ float bedrock=stone*(1.-k.snow)*(1.-smoothstep(.55,.88,n.y));
+ if(bedrock>.03){
+  foliation(vP,d,bedrock,base,bump);
+  // Side-projected scree collects in the hollows below steep slabs.
+  if(d<155.){
+   vec2 slopeUV=sideOf(vP,flat_);
+   float grit_=soilAt(STONY,slopeUV/2.39).g/max(.04,soilMean(STONY).g);
+   float apron=smoothstep(.18,.65,n.y)*smoothstep(.25,.74,clump+.23*k.hollow);
+   base*=1.+bedrock*(1.-smoothstep(68.,155.,d))*apron*clamp(grit_-1.,-.51,.48);
+  }
+ }
  vec3 earthC=vec3(.5);
  if(d<420.){
   earthC=soilAt(EARTH,g*.62).rgb;
@@ -368,7 +426,7 @@ void main(){
   bump=normalize(mix(bump,n+vec3(rip.x,0.,rip.y),snow));
   base=mix(base,photo*(.95+.08*w1)*mix(vec3(1.),vec3(1.02,.99,.95),.6),snow);
  }
- float access=smoothstep(.15,.55,marks.r+(earthC.g-.44)*.14)*smoothstep(.774,.984,n.y),forecourt=0.,wetLane=1.;
+ float access=smoothstep(.15,.55,marks.r+(earthC.g-.44)*.14)*smoothstep(.774,.984,n.y),forecourt=0.;
  if(d<840.&&k.path>.01){
   float weather=soilAt(EARTH,g/9.3).g,bay=vUV.x,curb=abs(vUV.y);
   // The hard surface, the verge mask and the tyres use one footprint.
@@ -389,11 +447,7 @@ void main(){
    lanes=mix(lanes,mix(pave,vec3(.766,.749,.701),stall*(.614+.392*flake)),plaza);
    vec3 wear=soilAt(EARTHN,g*1.21);
    bump=normalize(mix(bump,vec3((wear.x-.5)*.233,1.,(wear.y-.5)*.233),plaza));
-   if(rain>.02&&plaza>.5&&d<105.){
-    float pool=smoothstep(.264,.703,stain+.32*(.46-weather)-.18*flake+.089*tar);
-    float flatness=smoothstep(.984,.9995,flat_.y);
-    wetLane=2.+rain*(.046+.812*pool*flatness)*plaza;
-   }
+
   }
   if(loose>.001){
    vec3 cut,track=shingle(g,weather,cut);
@@ -401,7 +455,6 @@ void main(){
    lanes=mix(lanes,track,strength);
    bump=normalize(bump+vec3(cut.x,0.,cut.y)*strength*.96);
   }
-  lanes*=1.-rain*(.307*plaza+.292*loose*(1.-plaza));
   if(y<1300.&&access>.015){
    float crushed=soilAt(ASPHALT,g*.71).g;
    lanes=mix(lanes,vec3(.454,.442,.424)*(.82+.68*crushed+.11*weather),.78);access*=smoothstep(.835,.974,n.y);
@@ -474,7 +527,7 @@ void main(){
   float contact=exp(-wall*2.35)*near;
   float dirt=exp(-wall*7.)*near;
   ao*=1.-.63*contact;
-  base*=1.-(.25+.16*rain)*dirt;
+  base*=1.-(.25)*dirt;
   direct*=1.-.22*dirt;
  }
  float nl=max(0.,dot(sun,bump));
@@ -500,5 +553,5 @@ void main(){
   c=mix(c,bed,smoothstep(.016,.413,marks.g)*.883*shown);
   if(brook<.994)c=mix(c,water(vP,n,direct,1.-marks.g,0.),mask*shown*(1.-brook));
  }
- gl_FragColor=vec4(fogged(c,vP,d),wetLane);
+ gl_FragColor=vec4(fogged(c,vP,d),1.);
 }`

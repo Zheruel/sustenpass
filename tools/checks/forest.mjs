@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {BROAD,KINDS} from '../../src/boughs.js'
+import {BROAD,KINDS,nursery} from '../../src/boughs.js'
 import {readSprigs} from '../../src/shoots.js'
 import {treeKind} from '../../src/forest.js'
 import {rand} from '../../src/graphics.js'
@@ -82,4 +82,21 @@ test('each close shoot starts on its parent branch and has a corresponding pair 
   assert.equal(ids.size*15,cards)
   assert.equal(Math.max(...ids)+1,ids.size)
  }
+})
+
+test('all near conifers add indexed wooden limbs to the original sprays',()=>{
+ const trees=asset('trees'),meshes=[]
+ const stage={scene:{add(){}},chunk:m=>meshes.push(m)}
+ const grove=nursery(stage,{trees:new Uint8Array(trees).buffer,sprigs:new Uint8Array(asset('sprigs')).buffer})
+ for(let k=0;k<BROAD;k++)grove.add(0,0,0,14,2,k,0,0)
+ grove.finish()
+ assert.equal(meshes.length,BROAD)
+ meshes.forEach(({geometry:g},k)=>{
+  const old=trees.readUInt32LE(4+k*8),{position,facing}=g.attributes
+  assert.ok(position.count>old,'missing limbs for kind '+k)
+  assert.equal((position.count-old)%12,0)
+  assert.equal(g.index.count-trees.readUInt32LE(8+k*8),(position.count-old)*4)
+  assert.ok(g.index.array.every(i=>i<position.count))
+  for(let i=old;i<position.count;i++)assert.equal(Math.round(facing.getW(i)*4),2)
+ })
 })

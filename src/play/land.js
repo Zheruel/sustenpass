@@ -23,7 +23,7 @@ export class Land{
   }
   *build(stage,data){
     const meshes=[]
-    stage.scene.traverse(o=>{if(o.userData.land&&o.layers.isEnabled(0))meshes.push(o)})
+    stage.scene.traverse(o=>{if(o.userData.land&&!o.userData.landProxy&&o.layers.isEnabled(0))meshes.push(o)})
     const {ground,w,h}=this
     // Coarse tiles first, so the detailed survey overwrites them.
     meshes.sort((a,b)=>b.geometry.boundingSphere.radius-a.geometry.boundingSphere.radius)

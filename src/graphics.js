@@ -1,11 +1,11 @@
-import {Rain} from './fx/rain.js'
 import {binary as readBytes,documentData,loadImage} from './assets.js'
+import {upgrades,refine} from './world/detail.js'
+import {packedSurface} from './world/packedSurface.js'
 import {Optics} from './optical.js'
 import {Fit} from './fit.js'
 import * as T from 'three'
 import {Road,clamp,smooth,mix} from './route.js'
 import {Effects} from './fx/index.js'
-import {StreetLamps,streetLight} from './fx/lights.js'
 import {Clouds,skyMap} from './fx/sky.js'
 import {Mood,moodLight} from './fx/mood.js'
 import {Air,landMap} from './fx/air.js'
@@ -84,20 +84,25 @@ export function obox(batch,o,r,u,f,c=[1,1,1],skip=false){
 export function box(batch,p,l,y,f,w,h,length,col){
   obox(batch,pos(p,l,y,f),[-p.sn*w/2,p.bank*w/2,p.c*w/2],[0,h/2,0],[p.c*length/2,p.grade*length/2,p.sn*length/2],col,true)
 }
+// A permanent fifth-size base under the streamed pages.
+const wideMaps=['valley','slopes']
 export async function collectAssets(renderer,progress){
   const loader=new T.TextureLoader()
   const textures={}
   const maxAniso=renderer.capabilities.getMaxAnisotropy()
-  const names='asphalt asphaltN cracks rock rockN cliff cliffN crag cragT earth earthN wall wallN concrete concreteN wood roof needles valley relief slopes strata talus canopy bark barkN crown forest forestN twigs twigsN leaves dry gravel gravelN stony leafy soilH herbs turf turfN shrub shrubN details stones stonesN camper bays facing frontages atlas'.split(' ')
+  const names='asphalt asphaltN cracks rock rockN cliff cliffN crag cragT earth earthN wall wallN concrete concreteN wood roof needles valley relief slopes strata talus canopy bark barkN crown forest forestN twigs twigsN leaves dry gravel gravelN stony leafy soilH herbs turf turfN shrub shrubN details stones stonesN outcrops camper bays facing frontages atlas'.split(' ')
   const draft=import.meta.env?.DEV&&location.search.includes('sculpt')
-  const binary=['line','shoulder','land0','land1','forest','stand','trees','sprigs','streams','soundings','flowers','deadfall','scree','boulders','levels','mids','crag',draft?'coach':'vehicle','rival','parked','survey0','survey1']
+  const binary=['line','shoulder','land0','land1','forest','stand','trees','sprigs','streams','soundings','flowers','deadfall','scree','boulders','outcrops','levels',...(import.meta.env?.PROD?[]:['mids']),'crag',draft?'coach':'vehicle','rival','parked','survey0','indirect']
   const docs=["spans","buildings","lakes","rapids","junctions","stones","furniture","yards","frontages"]
   let count=0
   const tick=()=>progress(++count/(names.length+binary.length+docs.length))
-  const data={}
+  const data={},queue=[]
+  const starter=import.meta.env?.PROD?documentData('starter').catch(()=>({})):null
   await Promise.all([
     ...names.map(async key=>{
-      const t=new T.Texture(await loadImage(loader,key))
+      const preview=starter&&upgrades.includes(key)?(await starter)[key]:null
+      const t=await packedSurface(renderer,key)??new T.Texture(await loadImage(loader,wideMaps.includes(key)?key+'Mip':key,preview))
+      if(preview)queue.push([key,t])
       t.flipY=false
       t.needsUpdate=true
       if(!['valley','relief','slopes','canopy','details','barkN','crown','forest','forestN','twigs','twigsN','leaves','herbs','turf','turfN','shrub','shrubN','camper','bays','facing','frontages'].includes(key))t.wrapS=t.wrapT=T.RepeatWrapping
@@ -119,11 +124,13 @@ export async function collectAssets(renderer,progress){
     if(h>1.6){road.data[14*i+kind]=4;road.data[14*i+tall]=Math.min(10.5,h+.25)}else road.data[14*i+kind]=0
   }
   road.setOpenings(data.junctions)
-  return {textures,data,road,land:await landMap('morning')}
+  const detail=stage=>refine(stage,queue.sort((a,b)=>upgrades.indexOf(a[0])-upgrades.indexOf(b[0])),key=>loadImage(loader,key))
+  return {textures,data,road,detail,land:await landMap('morning')}
 }
 export const common=`
   uniform vec3 sun;
   uniform sampler2D relief;
+  uniform float coverageCut;
   uniform float t, shade, exposure;
   ${moodLight}
   ${skyMap}
@@ -137,8 +144,7 @@ export const common=`
   }
   vec3 daylight(vec3 p){
     vec3 r=textureLod(relief,(p.xz+vec2(10000.,7000.))/vec2(20000.,16000.),0.).rgb;
-    // At dusk the ground no longer sees the sun. The peaks do, see peakLight.
-    r.g*=cloudShade(p)*(1.-smoothstep(.3,1.,nightfall));
+    r.g*=cloudShade(p);
     // What a gorge loses of the sky it gets back in part from its walls:
     // skyTone() mixes the two from what is kept here.
     landGlow=landAt(p.xz).rgb*glowTint;landOpen=r.b;
@@ -180,7 +186,8 @@ export const common=`
     // Asked for a blade of grass, not for a pixel.
     return visibility(shadowMapDay,q,bias,vec2(.00039,.00018));
 #else
-    const float d=.00084;
+    // A broader penumbra as the shadow footprint recedes.
+    float d=.00074+.00048*smoothstep(.12,.48,max(abs(q.x-.5),abs(q.y-.5)));
     vec3 h=q-vec3(0.,0.,.0058);
     float mid=texture(shadowMapDay,h);
     float w=texture(shadowMapDay,h+vec3(d,d,0.))+texture(shadowMapDay,h+vec3(-d,d,0.))+texture(shadowMapDay,h+vec3(d,-d,0.))+texture(shadowMapDay,h+vec3(-d,-d,0.));
@@ -215,7 +222,6 @@ export const common=`
     return slopeShadow*mix(near,far,smoothstep(.36,.498,boundary));
   }
   float shadeAt(vec3 world,vec3 n){return shadeFor(world,n,daylight(world).g);}
-  ${streetLight}
   float lamp(vec3 p){
     vec3 d=p-carPos;
     float z=dot(d,carFront);
@@ -233,15 +239,6 @@ export const common=`
   }
   vec3 fogged(vec3 c,vec3 p,float distanceToEye){
     vec3 view=(p-cameraPosition)/max(distanceToEye,.001);
-    // Headlamps add to whatever light there already is.
-    if(nightfall>.02){
-      vec3 glow=(lamp(p)*vec3(4.5,4.4,4.1)+streetGlow(p))*nightfall*(1.-shade);
-      // White light on what blue light made too colourful, and an eye that
-      // does not let the brightest things burn out.
-      vec3 y=vec3(.3,.59,.11);
-      c=mix(c,vec3(dot(c,y)),.24*sat(glow.g*.7))*(1.+glow);
-      c/=1.+.75*max(0.,dot(c,y)-.40);
-    }
     // The picture gets its air in a pass of its own (optical.js). Mirrors
     // and the paint's reflections have no such pass.
     if(airLocal>.5){vec3 a=throughAir(c*c,cameraPosition,view,distanceToEye,.85,1.-shade*.9);c=sqrt(max(a,0.));}
@@ -261,12 +258,21 @@ export const common=`
     float turned=max(0.,dot(normalize(n+(h-.5)*1.7),normalize(sun+toEye)));
     return pow(turned,260.)*smoothstep(.52,.2,length(f))*(1.-smoothstep(30.,70.,d));
   }
+  // Forward scattering through the leaf and the waxy surface response
+  // share one phase function across branch geometry and distant impostors.
+  vec3 foliage(vec3 eye,float passLight,float density){
+    float cosTheta=max(0.,-dot(eye,sun));
+    float lobe=.32/pow(1.36-1.2*cosTheta,1.5);
+    float thin=clamp(1.-density,0.,1.);
+    vec3 tint=mix(vec3(.79,1.08,.31),vec3(1.08,1.11,.53),thin);
+    return tint*passLight*(.86+.25*lobe)*(.86+.21*thin);
+  }
   vec3 lit(vec3 base,vec3 n,float direct,float ao){
-    // Rain fills the pores: everything is darker, most of all what lies flat.
-    base*=1.-.34*rain*(1.-shade)*(.45+.55*sat(n.y));
     float light=max(0.,dot(sun,n));
     // Light thrown back by sunlit ground reaches what faces it.
-    vec3 bounce=vec3(.105,.098,.062)*sunTint*direct*(1.-n.y)*.5;
+    // The land survey records how much grass, granite or snow a wall faces.
+    vec3 bounce=mix(vec3(.105,.098,.062),sqrt(max(vec3(0.),landGlow))*.51,.58)
+                *sunTint*(.21+.79*direct)*(1.-n.y)*.58;
     return base*sumLight((skyTone(n.y)+bounce)*ao,sunTone()*sqrt(light)*direct);
   }
 `
@@ -313,18 +319,19 @@ export class Stage {
     field.compareFunction=T.LessEqualCompare
     this.ridgeTarget=new T.WebGLRenderTarget(4096,4096,{depthTexture:field})
     this.depth=new T.MeshBasicMaterial({side:T.DoubleSide,colorWrite:false})
-    this.u={grass:{value:1},exitPlane:{value:new T.Vector4()},portals:{value:new T.Vector2()},ridgeProj:{value:new T.Matrix4()},ridgeMap:{value:field},velocity:{value:0},driveSign:{value:1},chainage:{value:0},travelSide:{value:0},sun:{value:SUN},shadowProj:{value:new T.Matrix4()},shadowMapDay:{value:depth},t:{value:0},exposure:{value:1},shade:{value:0},carPos:{value:vec()},carFront:{value:vec()}}
+    this.u={coverageCut:{value:this.optics.main.samples?0:.46},grass:{value:1},exitPlane:{value:new T.Vector4()},portals:{value:new T.Vector2()},ridgeProj:{value:new T.Matrix4()},ridgeMap:{value:field},velocity:{value:0},driveSign:{value:1},chainage:{value:0},travelSide:{value:0},sun:{value:SUN},shadowProj:{value:new T.Matrix4()},shadowMapDay:{value:depth},t:{value:0},exposure:{value:1},shade:{value:0},carPos:{value:vec()},carFront:{value:vec()}}
     this.chunks=[]
     this.customDepth=[]
     this.noShadow=[]
     this.previousPosition=vec(1e6,1e6,1e6)
     this.moods=new Mood(this,SUN);this.air=new Air(this)
   }
-  /** morning, golden or dusk, at once or over some seconds. */
+  /** Daylight, morning mist or golden hour, at once or over some seconds. */
   mood(name,seconds=0){return this.moods.set(name,seconds)}
   /** Give the canvas the size the machine can afford. See fit.js. */
   resize(){
-    const [w,h]=this.fit.size(),{width,height}=this.renderer.domElement
+    const [w,h]=this.fit.output(),{width,height}=this.renderer.domElement
+    this.internal=this.fit.size()
     if(w!==width||h!==height)this.renderer.setSize(w,h,false)
     this.camera.aspect=innerWidth/innerHeight
     this.camera.updateProjectionMatrix()
@@ -332,6 +339,7 @@ export class Stage {
   /** What else a weak machine can do without. 0 is everything. */
   economy(n){
     if(n===(this.thrift||0))return
+    if(this.shadowCache)this.shadowCache.age=99
     this.thrift=n;this.optics.u.wide.value=n?0:1
     const side=n>1?1024:2048
     if(this.shadowTarget.width!==side)this.shadowTarget.setSize(side,side)
@@ -341,11 +349,19 @@ export class Stage {
     this.road=assets.road
     Object.assign(this.u,assets.textures)
     this.rivalData=assets.data.rival
+    this.indirect=new Uint8Array(assets.data.indirect)
+    this.u.sideLight={value:Array.from({length:4},()=>new T.Vector4())}
+    // 32 stations per row, 12 directional samples at each station.
+    const count=this.indirect.length/48,rows=Math.ceil(count/32)
+    const probes=new Uint8Array(32*12*rows*4)
+    probes.set(this.indirect)
+    const banks=new T.DataTexture(probes,12*32,rows)
+    this.u.bankCount={value:count}
+    banks.needsUpdate=true
+    this.u.banks={value:banks}
     this.moods.start(assets.land)
     this.clouds=new Clouds(this)
-    this.lamps=new StreetLamps(this)
     this.fx=new Effects(this,common)
-    this.shower=new Rain(this)
     this.optics.attach(this,common)
     const dome=new T.Mesh(new T.SphereGeometry(16000,32,20),shader(this.u,`
       uniform sampler2D skyBefore;uniform vec2 driftBefore;uniform float skyFade;
@@ -387,6 +403,7 @@ export class Stage {
     this.cutouts.updateMatrixWorld(true)
     this.cutouts.matrixWorldAutoUpdate=false
     this.vehicle=car.root
+    this.vehicle.traverse(o=>{if(o.layers.isEnabled(1))o.layers.enable(7)})
     // Lets economy() shorten the meadow. Only the fade distance is touched.
     this.scene.traverse(o=>{
       const m=o.material,line='float dist=length(view);'
@@ -406,6 +423,34 @@ export class Stage {
       this.ridgeCenter.copy(center)
       this.vehicle.visible=false
     }
+    // Reuse a snapped depth map of the road and scenery. The car always
+    // receives a fresh pass, including while its suspension settles.
+    if(cam===this.shadowCamera&&!this.thrift){
+      const cache=this.shadowCache??={center:vec(1e6,0,0),sun:vec(),map:target.clone(),age:0}
+      const {map}=cache
+      // At walking pace the static cascade can wait for movement. A
+      // stopped car still sees wind in the cutout foliage at a lower rate.
+      const lifetime=this.u.velocity.value<3?24:12
+      if(cache.center.distanceToSquared(center)>6.25||!cache.sun.equals(SUN)||++cache.age>lifetime){
+        cache.center.copy(center);cache.sun.copy(SUN);cache.age=0
+        this.vehicle.visible=false
+        this.drawShadow(cam,map,matrix,center)
+        this.vehicle.visible=true
+      }
+      renderer.initRenderTarget(target)
+      renderer.copyTextureToTexture(map.depthTexture,target.depthTexture)
+      renderer.setRenderTarget(target)
+      renderer.autoClear=false;scene.overrideMaterial=this.depth;cam.layers.set(7)
+      renderer.render(scene,cam)
+      cam.layers.set(1);scene.overrideMaterial=null;renderer.autoClear=true
+      renderer.setRenderTarget(null)
+      return
+    }
+    this.drawShadow(cam,target,matrix,center)
+    if(cam===this.ridgeCamera)this.vehicle.visible=true
+  }
+  drawShadow(cam,target,matrix,center){
+    const {renderer,scene}=this
     const delta=cam.right*2/target.width
     const axis=vec().crossVectors(cam.up,SUN).normalize()
     for(const basis of [axis,vec().crossVectors(SUN,axis)]){
@@ -423,7 +468,6 @@ export class Stage {
     renderer.autoClear=true
     renderer.setRenderTarget(null)
     scene.overrideMaterial=null
-    if(cam===this.ridgeCamera)this.vehicle.visible=true
   }
   /** A map of the heights within 80 metres, renewed every 20. */
   survey(){
@@ -452,10 +496,19 @@ export class Stage {
   }
   render(c,dt){
     const {camera,u}=this
+    this.fit.predict(c)
     this.fit.settle(this.calm||this.optics.cuts(this,c))
     u.t.value+=dt
     u.velocity.value=Math.abs(c.u)
     u.chainage.value=c.s
+    const station=clamp(c.s*.25,0,this.indirect.length/48-1.0001)
+    const lane=clamp(c.lateral/2.65+1,0,1.9999)
+    const start=Math.floor(station)*48+Math.floor(lane)*16
+    for(let i=0;i<16;i++){
+      const p=start+i,b=this.indirect
+      const a=mix(b[p],b[p+16],lane%1),d=mix(b[p+48],b[p+64],lane%1)
+      u.sideLight.value[i>>2].setComponent(i%4,mix(a,d,station%1)/255)
+    }
     u.driveSign.value=c.direction
     u.travelSide.value=c.lateral
     u.carPos.value.set(c.x,c.y,c.z)
@@ -473,7 +526,11 @@ export class Stage {
     this.previousPosition.copy(u.carPos.value)
     // The eye gets ready for the light at the end of the tunnel before it is
     // there, sooner at speed. Outside it is never far from what it should be.
-    const eye=1+smooth(1,9+.95*u.velocity.value,c.shelter)*1.13
+    // Adapt before reaching the bright portal. Only the approaching
+    // exit influences the eye, even on a short bore or a downhill run.
+    const exit=u.shade.value>0?(c.direction>0?u.portals.value.y-c.s:c.s-u.portals.value.x):Infinity
+    const approach=1-smooth(1,10+u.velocity.value*.83,exit)
+    const eye=1+smooth(1,14,c.shelter)*1.08*(1-.82*approach)
     u.exposure.value+=(eye-u.exposure.value)*(1-Math.exp(-dt*(eye>u.exposure.value?2.45:6.5)))
     if(c.shelter<0)u.exposure.value=Math.min(u.exposure.value,1.22)
     for(const obj of this.chunks){const d=camera.position.distanceToSquared(obj.center);obj.parent.visible=d<(obj.radius+obj.range)**2&&d>=obj.from*obj.from}
@@ -482,12 +539,11 @@ export class Stage {
     this.vehicle?.updateMatrixWorld(true)
     this.moods.update(dt)
     this.clouds.update(dt)
-    this.lamps.update()
-    this.fx.update(c,dt);this.shower.update(dt)
+    this.fx.update(c,dt)
     // The first picture, still behind the title, draws one of everything, so
     // that the first slide or the first rival does not make the chip think.
     const debut=!this.shown;this.shown=true
-    if(debut){this.warm?.forEach(f=>f(true));this.fx.rehearse(c);for(const m of [this.fx.soft.mesh,this.fx.hard.mesh,this.fx.skids.mesh,this.fx.flame.mesh,this.lamps.mesh])m.visible=true}
+    if(debut){this.warm?.forEach(f=>f(true));this.fx.rehearse(c);for(const m of [this.fx.soft.mesh,this.fx.hard.mesh,this.fx.skids.mesh,this.fx.flame.mesh])m.visible=true}
     this.shadows(this.shadowCamera,this.shadowTarget,u.shadowProj.value,11)
     this.shadows(this.ridgeCamera,this.ridgeTarget,u.ridgeProj.value,120)
     this.survey()
@@ -497,7 +553,7 @@ export class Stage {
     if(!this.thrift||this.turn||this.optics.cuts(this,c))this.reflect?.(c)
     u.airLocal.value=0
     this.optics.render(this,c)
-    if(debut){this.unpack();this.warm?.forEach(f=>f(false));this.fx.forget();this.moods.prepare()}
+    if(debut){this.unpack();this.warm?.forEach(f=>f(false));this.fx.forget()}
   }
 }
 

@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {Ray,Vector3,Vector4,Raycaster,Mesh,MeshBasicMaterial,DoubleSide} from 'three'
+import {Ray,Vector3,Raycaster,Mesh,MeshBasicMaterial,DoubleSide} from 'three'
 import {tachCentre,tachPitch} from '../../src/cabin/dash.js'
 import {hub,columnAngle} from '../../src/cabin/rim.js'
 import {rubber} from '../../src/coach/wipers.js'
-import {blades,motor} from '../../src/coach/sweep.js'
+import {blades} from '../../src/coach/sweep.js'
 import {duck,lampRail} from '../../src/coach/deck.js'
 import {tail,across,lampTop,lampBottom} from '../../src/coach/tail.js'
 import {bumper} from '../../src/coach/front.js'
@@ -31,21 +31,6 @@ test('both wiper inserts follow the glass at their fitted lengths without crossi
    for(const a of driver)for(const b of passenger)assert.ok(gap(a,b)>17)
  }
 })
-test('the wipers hold while paused, park under cover, then resume outside',()=>{
- const turn=motor(),state=new Vector4()
- turn(state,0,1,-1)
- turn(state,.3,1,-1)
- assert.ok(state.x>.4&&state.x<.5)
- const paused=state.clone()
- turn(state,.3,1,-1)
- assert.ok(state.equals(paused))
- for(let i=4;i<=40;i++)turn(state,i*.1,1,16)
- assert.equal(state.x,0)
- assert.ok(state.z<.04)
- for(let i=41;i<=46;i++)turn(state,i*.1,1,-2)
- assert.ok(state.x>.98&&state.z>.8)
-})
-
 test('each convex door glass has a single tangent through the centre of all radial strips',()=>{
  const body=new Kit()
  mirrors(body)

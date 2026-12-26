@@ -66,9 +66,14 @@ export function rockVisibility(stage){
   frustum.setFromProjectionMatrix(matrix,camera.coordinateSystem,camera.reversedDepth)
   for(const g of groups){
    const o=g.mesh
-   if(o.visible&&o.layers.test(camera.layers)&&frustum.intersectsSphere(o.boundingSphere))
-    clipRocks(g,rocks.enabled?frustum.planes:null,camera.isOrthographicCamera)
+   if(!o.visible||!o.layers.test(camera.layers)||!frustum.intersectsSphere(o.boundingSphere))continue
+   if(g.coarse){
+    const range=o.boundingSphere.center.distanceTo(camera.position)-o.boundingSphere.radius
+    const threshold=g.range*(o.geometry===g.coarse?.88:1)
+    o.geometry=camera.isOrthographicCamera||range>threshold?g.coarse:g.fine
+   }
+   clipRocks(g,rocks.enabled?frustum.planes:null,camera.isOrthographicCamera)
   }
  }
- return mesh=>{groups.push(rockGroup(mesh))}
+ return (mesh,coarse,range)=>{groups.push({...rockGroup(mesh),fine:mesh.geometry,coarse,range})}
 }

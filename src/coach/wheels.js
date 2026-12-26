@@ -113,7 +113,7 @@ export function wheel(parent,mat,front,s){
  // Share the program and lighting, but keep the motion of the printed
  // sidewall, hub and disc local to this wheel, even when its mate locks.
  if(mat.uniforms)spinning.material=new T.ShaderMaterial({
-   vertexShader:mat.vertexShader,fragmentShader:mat.fragmentShader,side:mat.side,
+   vertexShader:mat.vertexShader,fragmentShader:mat.fragmentShader,side:mat.side,defines:mat.defines,
    uniforms:{...mat.uniforms,wheelState:state}
  })
  const exposure=mat.uniforms?sweep(spinning,spinning.material,s,w,r,cap):null

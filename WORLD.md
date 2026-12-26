@@ -9,11 +9,11 @@ What stands, grows and moves beside the road. Light: `LIGHT.md`. Gameplay: `HAND
 | `src/world/ground.js` | `stage.world`: `height(x,z)` exact to the triangle on screen, `land`, `normal`, `surface`, `hit(x,z,r)` with `world.deep`, `mark(x,z,r,kind,h)`, `press(x,z,yaw,w,l,k)` for tracks in the grass. |
 | `src/world/land.js` | Shader of the land. `survey()` decides what lies where; land, blades and flowers all ask it. `nz()` is noise from a texture: use it instead of `fb()` wherever a pixel needs more than two. `dapple(p, vis)` puts sun patches into a dark forest by day; whatever stands there asks it too. `sward()` makes the fields. |
 | `src/world/meadow.js`, `planting.js` | Blades, flowers and wheel tracks. One-metre ground cells and one bit per flower stem let empty ground skip the corresponding geometry. `node tools/checks/planting.mjs` compares the raw scene with those checks on and off. |
-| `src/world/fest.js` | A village on a holiday: a few flags, a tent, lamps at dusk, small groups. `PLACES` says where; `open()` finds level ground at least 8 m (flags) or 15 m (people) beside the road. Also cattle and chimney smoke. |
+| `src/world/fest.js` | A village on a holiday: a few flags, a tent, lamps, small groups. `PLACES` says where; `open()` finds level ground at least 8 m (flags) or 15 m (people) beside the road. Also cattle and chimney smoke. |
 | `src/world/people.js`, `herd.js` | Crowd in four and cattle in three levels of detail, moved in the shader. |
 | `src/world/aloft.js` | Four paragliders, eagles, choughs. |
 | `src/world/wild.js` | Waterfalls that find their own way down, fallen trunks and stumps. |
-| `src/world/kit.js` | Material and shapes of tent, flags, tables and dead wood. `bulb()` glows at dusk. |
+| `src/world/kit.js` | Material and shapes of tent, flags, tables and dead wood. |
 | `src/fracture.js`, `cuttings.js` | Shape and surface of rock cuts and snow walls. Rock takes blocks, cracks and stains from one map, `crag.jpg`, `cragT.jpg` and `crag.bin`, for mesh and shader alike. It asks the land how much room there is behind it. Beyond 150 m a coarse mesh on the same corners. |
 | `src/shoots.js`, `boughs.js`, `forest.js` | Broadleaf trees use individual leaves and stems up to 5.6 m from the camera. Each shoot shares its centre and wind with the pair of cards it replaces. The crown uses two cards per branch, then four views of the whole tree beyond 40–66 m. All levels share colour, orientation and light measured through the canopy. |
 | `src/props.js` | Empty shell. The road is clean, every call is accepted and does nothing. |
@@ -21,9 +21,9 @@ What stands, grows and moves beside the road. Light: `LIGHT.md`. Gameplay: `HAND
 Kinds in `world.hit`: `tree rock house mast table crowd cow log stump`, and the kinds of the yards.
 Nothing stands on, over or right beside the road that a real pass road would not have.
 
-## Weather
+## Daylight
 
-`src/fx/mood.js`: `mist` and `rain` stand beside `morning`, `golden` and `dusk`. `layer` in a mood sets valley fog and cloud base (`src/fx/air.js`). Rain wets everything (`lit()`), falls as streaks that stop under roofs and trees (`src/fx/rain.js`), and turns the road into a mirror that follows the ray through the picture (`compose` in `src/optical.js`; road pixels carry their wetness in alpha, 2 to 3). Grip on open road drops to 0.8 (`c.wetGrip`). A new day picks morning, mist, morning, rain in turn (`src/play/day.js`).
+`src/fx/mood.js` defines the three dry presets. The garage stores daylight as `morning`, morning mist as `mist` and golden hour as `golden`. The fog layer in `src/fx/air.js` sets the valley fog and cloud base. Older saves with retired light settings open in daylight.
 
 ## Parked cars
 
@@ -36,7 +36,7 @@ Nothing stands on, over or right beside the road that a real pass road would not
 ## Tools
 
 `tools/check.sh [--site]` before every commit: fresh server, ground, build, with `--site` also the built site in three embeddings.
-`tools/world.mjs out views…` takes stills (`MOOD=dusk`, `DIR=…`). A view is a name, `station,mode,direction`, `@` a free camera, `^` the same above the ground, `~` the car driving on open land.
+`tools/world.mjs out views…` takes stills (`MOOD=golden`, `DIR=…`). A view is a name, `station,mode,direction`, `@` a free camera, `^` the same above the ground, `~` the car driving on open land.
 `tools/worldcost.mjs` measures features in turn, with `BASE=url` against another build and `BOTH=1` feature by feature. Use `gpu.sh`.
 `tools/flicker.mjs` creeps forward and marks what blinks. `tools/room.mjs` tells how much room the land leaves behind the rock.
 `tools/crowd.mjs` shows a cheer and a car driving past. `tools/title.mjs out.jpg [seconds] [bare]` takes the first picture as a visitor sees it.

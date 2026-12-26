@@ -13,7 +13,7 @@ const LW=256,LH=128,MW=440,MH=352,X0=SHADE+3*PAD,Y0=SKY+PAD,Y1=Y0+LH+PAD
 const f=x=>x.toFixed(1)
 export const skyView=`
   uniform vec3 skyTint,sunTint,airHaze,airSun,glowTint;
-  uniform float airThick,airMist,rain;
+  uniform float airThick,airMist;
   uniform vec4 airLayer;
   uniform sampler2D sky;
   // Clear air, without clouds and without the disc of the sun.
@@ -60,7 +60,23 @@ export const skyView=`
     float dy=view.y*dist,mu=dot(view,sun);
     vec3 small=vec3(5.1,12.,29.2)*1e-6*airThick*column(from.y,dy,dist,8000.);
     float large=.7e-5*airThick*column(from.y,dy,dist,700.)+airMist*column(from.y,dy,dist,150.);
-    if(airLayer.y+airLayer.w>0.)large+=layers(from,view,dist);
+    if(airLayer.y+airLayer.w>0.){
+      large+=layers(from,view,dist);
+      // Cold air settles near the bottom of the gorge. Sample the
+      // sheltered valley mid-ray so that crests stay clear above the mist.
+      if(airLayer.y>0.&&dist>40.){
+        vec3 mid=from+view*min(dist*.52,2100.);
+        float hollow=smoothstep(2.,76.,landAt(mid.xz).a-mid.y);
+        float bank=1.-smoothstep(1220.,1480.,mid.y);
+        large+=airLayer.y*min(dist,1100.)*.29*hollow*bank;
+      }
+    }
+    // Low, sheltered air scatters more light than the clear crests.
+    if(dist>420.&&airLayer.y==0.){
+      vec3 middle=from+view*min(dist*.56,3100.);
+      float pocket=smoothstep(-48.,120.,landAt(middle.xz).a-middle.y);
+      large+=pocket*.000027*min(3700.,dist-420.)*(1.-smoothstep(1500.,2350.,middle.y));
+    }
     vec3 tau=small+large*1.08,pass=exp(-tau);
     float g=1.58-1.5*mu;
     float ahead=.62*.109/(g*sqrt(g))+.38*.25;

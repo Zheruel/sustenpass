@@ -198,7 +198,5 @@ export const footwayShade=`
     base=mix(base,base*vec3(.67,.768,.493),border*smoothstep(.42,.91,stain));
   }
   normal=normalize(n+tangent*relief.x+across*relief.y);
-  float damp=rain*(1.-shade)*(.61+.48*stain);
-  base*=1.-.38*damp;
-  soak=damp;
+  soak=0.;
 `

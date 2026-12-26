@@ -52,7 +52,7 @@ function falls(stage){
    float edge=1.-smoothstep(.35,1.,abs(vF.x)+.55*(a-.5));
    float white=mix(.35+.5*a,.62+.55*a,fall),k=edge*vF.w*mix(.5,.86,fall)*smoothstep(.3,.72,a+.12*fall)*mix(1.,.72,smoothstep(150.,900.,d));
    if(k<.01)discard;
-   vec3 c=mix(vec3(.2,.27,.29),vec3(.8,.84,.87),clamp(white*1.1-.18,0.,1.))*(skyTone(.8)*clamp(daylight(vP).b,.35,1.)*.95+sunTone()*cloudShade(vP)*daylight(vP).g*.62*(1.-nightfall));
+   vec3 c=mix(vec3(.2,.27,.29),vec3(.8,.84,.87),clamp(white*1.1-.18,0.,1.))*(skyTone(.8)*clamp(daylight(vP).b,.35,1.)*.95+sunTone()*cloudShade(vP)*daylight(vP).g*.62);
    gl_FragColor=vec4(fogged(c,vP,d),k);
   }`}));m.renderOrder=2;m.layers.enable(3);stage.scene.add(m);return found.length
 }

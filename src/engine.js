@@ -61,7 +61,7 @@ class Space {
    if(!this.ready)this.early[i]=value
    const slope=(value-this.early[i])/n
    // Limit the radial velocity at hard scenery transitions and resets.
-   const rate=i>5?.0047:.049
+   const rate=i===6||i===7?.087:i>5?.0047:.049
    this.inc[i]=clip(slope,-rate,rate)
  }
  set(s,n){
@@ -83,8 +83,9 @@ class Space {
    this.path(3,dr*.92+dl*.51+9.34+.42*Math.cos(t*.0817),n)
    this.path(4,dl*.34+33.32+Math.sin(t*.073)*1.23,n)
    this.path(5,dr*.21+46.66+Math.cos(t*.067)*1.38,n)
-   this.path(6,134.92+Math.cos(t*.008+.7)*6.13+Math.sin(time*.19)*1.4,n)
-   this.path(7,188.4+Math.sin(t*.0065)*8.74+Math.cos(time*.13)*2.5,n)
+   // Round trip in air. The open valley produces a softer distant return.
+   this.path(6,clip(5.83*s.returnL,44,466),n)
+   this.path(7,clip(5.83*s.returnR,44,466),n)
    this.path(8,322.2+Math.cos(t*.0041)*11.8+.91*Math.sin(time*.8),n)
    this.path(9,1.19,n);this.path(10,2.428,n)
    this.ready=true
@@ -111,9 +112,9 @@ class Space {
    const close=stone*(1-tun)*(1-.69*s.bank)
    const town=s.houses*(1-tun)
    const earlyL=tun*(l1*.418*this.wallL+r2*.2+l2*.23-l3*.16)+
-     town*(.35*l3+.16*r2)+close*(.53*l1+.14*l3+.082*r2)*s.left*this.wallL+open*(.105*r3+.173*farL+.077*remote)
+     town*(.35*l3+.16*r2)+close*(.53*l1+.14*l3+.082*r2)*s.left*this.wallL+open*(.105*r3+(.07+.28/(1+s.returnL*.068))*farL+.077*remote)
    const earlyR=tun*(r1*.428*this.wallR+l2*.24+r2*.17-r3*.148)+
-     town*(.39*r3+.12*l2)+close*(.51*r1+.17*r3+.079*l2)*s.right*this.wallR+open*(.118*l3+.159*farR+.049*farL)
+     town*(.39*r3+.12*l2)+close*(.51*r1+.17*r3+.079*l2)*s.right*this.wallR+open*(.118*l3+(.07+.28/(1+s.returnR*.068))*farR+.049*farL)
    const bloom=.83*this.room.run(dry)+.57*this.roof.run(dry)+.61*this.body.run(dry)
    const rock=this.rock.run(dry)*.62+this.air.run(dry)*.45
    const cavity=.67*this.low.run(dry)+.83*this.deep.run(dry)
@@ -140,9 +141,10 @@ class Space {
 
 
 export const idleState=()=>({
+ frontScrub:0,rearScrub:0,tyrePan:0,returnL:80,returnR:80,
  rpm:950,rpmRate:0,gas:0,throttle:0,speed:0,brake:0,slip:0,rough:0,snow:0,
  flying:0,grass:0,boostAir:0,impact:0,scrape:0,shift:0,gear:1,limiter:0,inside:0,hood:0,
- tunnel:0,stone:0,trees:0,left:1,right:1,lateral:0,wide:3.88,water:0,rain:0,mute:0,houses:0,bank:0,meadow:0,jolt:0,grip:0,edge:0,flow:0,front:0,external:0
+ tunnel:0,stone:0,trees:0,left:1,right:1,lateral:0,wide:3.88,water:0,mute:0,houses:0,bank:0,meadow:0,jolt:0,grip:0,edge:0,flow:0,front:0,external:0
 })
 
 // The flat six fires three times per revolution. The two collectors, mounts
@@ -282,6 +284,7 @@ export class FlatSix {
    this.roadL=filter(460,.88);this.roadR=filter(437,.88)
    this.airL=filter(1325,.87);this.airR=filter(1390,.85)
    this.wind=filter(235,1.03)
+   this.frontTread=filter(1530,1.92);this.rearTread=filter(685,1.58);this.loose=filter(3120,1.17)
    this.scrub=filter(837,3.21);this.whine=filter(1431,4.27);this.squeal=filter(2317,3.81)
    this.foam=filter(447,.84);this.shore=filter(1650,.66)
    this.brick=filter(1056,1.7)
@@ -669,7 +672,12 @@ export class FlatSix {
    const song=Math.sin(TAU*this.slideAngle+5*this.airwash)
    const scrub=this.scrub.run(x*1.35+z*.91+song*.21)*.19+this.whine.run(z+song*.15)*.102
    const chatter=this.squeal.run(w*.095+.04*song)*.18
-   const skid=(scrub+chatter)*(1.54*s.slip+.165*s.grip)*(.8+this.gravel)*(1-.55*s.rain)
+   // The front axle makes a fine hiss, the loaded rear a lower growl.
+   const front=this.frontTread.run(z+.4*x)*s.frontScrub*(.112+.032*inside)
+   const rear=this.rearTread.run(w+.35*y)*s.rearScrub*(.151-.039*inside)
+   const grit=this.loose.run(x-y)*rolling*s.rough*(1-s.snow)*(.081-.065*s.grass)
+   const tread=front+rear+grit
+   const skid=(scrub+chatter)*(1.54*s.slip+.165*s.grip)*(.8+this.gravel)
    if(s.rough>.03&&x>1-.0043*s.rough*rolling*(1-.82*s.grass))this.events.ping=.31+.23*w
    const seam=this.joint.run((this.events.bump+this.heave)*(z+.37))*.91+this.heave*(.73*this.gravel+.15*x)
    this.heave*=1-.00056*k
@@ -695,13 +703,11 @@ export class FlatSix {
    const bellTone=ba<2?s.meadow*.011*ease(0,.003,ba)*Math.exp(-ba*3.5)*(Math.sin(bp)+.6*Math.sin(bp*1.53)+.21*Math.sin(bp*3.17)):0
    const nature=(bellTone+.016*this.n2+this.shore.run(z)*(.0017+.029*s.water)+
      this.foam.run(y)*(.072+.023*Math.sin(5.3*this.t)+.023*Math.sin(1.7*this.t))*s.water+call*(.12+1.8*s.trees+1.24*s.meadow))*(1-s.tunnel)*(1-.73*inside)
-   // Rain on leaves and road, on the roof above the driver, and the tyres' hiss.
-   const pour=s.rain*(1-s.tunnel)*((.030*z+.040*this.airwash+.05*this.gravel)*(1-.6*inside)+inside*(x>.985?.16*y:0)+.085*rolling*(z-this.airwash)*(1-.7*inside))
-   const base=pour+1.55*seam+bed+1.48*rough+brakes+1.5*impact+skid*(1-.74*s.rough)+nature
+   const base=1.55*seam+bed+1.48*rough+brakes+1.5*impact+skid*(1-.74*s.rough)+nature
    this.space.run(near+.23*base,s)
    const ambience=1-inside*.285-hood*.056+.262*s.tunnel
-   const l=near+base-1.48*rough*s.edge*.79+side+this.space.l*ambience+wheelL*rolling+airL
-   const r=near+base+1.48*rough*s.edge*.79-side+this.space.r*ambience+wheelR*rolling+airR
+   const l=near+base-1.48*rough*s.edge*.79+side+this.space.l*ambience+wheelL*rolling+airL+tread*(1-.64*s.tyrePan)
+   const r=near+base+1.48*rough*s.edge*.79-side+this.space.r*ambience+wheelR*rolling+airR+tread*(1+.64*s.tyrePan)
    const lp=Math.min(.99,(.56+inside*(.269*this.events.colour-.469)+.053*hood+.098*s.tunnel)*k)
    this.glassL+=(l-this.glassL)*lp;this.glassR+=(r-this.glassR)*lp
    this.dcL+=.0023*(this.glassL-this.dcL)*k

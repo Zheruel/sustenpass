@@ -1,3 +1,5 @@
+import {unpack} from './world/payload.js'
+import {unpackLand} from './world/mesh-stream.js'
 // A sandboxed iframe without allow-same-origin has an opaque origin. It cannot
 // use fetch or upload cross-origin HTML images to WebGL without server CORS.
 // Use one local copy for both regular pages and opaque frames. Each image
@@ -13,16 +15,41 @@ function encoded(path){
   const done=()=>{node.remove();resolver.delete(path)}
   resolver.set(path,value=>{done();resolve(value)})
   node.onerror=()=>{done();reject(new Error('Cannot open '+path))}
+  node.charset='utf-8'
   node.src=base+'packs/'+path.split('/').pop()+'.js'
   document.head.appendChild(node)
  })
 }
-function unpack(str){
- if(Uint8Array.fromBase64)return Uint8Array.fromBase64(str)
- const decoded=atob(str)
- const bytes=new Uint8Array(decoded.length)
- for(let i=0;i<decoded.length;i++)bytes[i]=decoded.charCodeAt(i)
- return bytes
+// Move large classic-script payloads off the render thread after reveal.
+// A restricted iframe can block blob workers. Keep the synchronous decoder
+// available for that case and for small payloads.
+let decoder
+export function streamDecoder(source){
+ if(!import.meta.env?.PROD||!globalThis.Worker)return
+ const url=URL.createObjectURL(new Blob([source.replaceAll('export ',''),`
+  onmessage=({data:{id,text}})=>{
+   const bytes=unpack(text)
+   postMessage({id,bytes},[bytes.buffer])
+  }
+ `],{type:'text/javascript'}))
+ try{
+  const worker=new Worker(url),pending=new Map()
+  let serial=0
+  worker.onmessage=({data:{id,bytes}})=>{pending.get(id).resolve(bytes);pending.delete(id)}
+  worker.onerror=e=>{
+   e.preventDefault();worker.terminate();decoder=null
+   for(const {text,resolve} of pending.values())resolve(unpack(text))
+   pending.clear()
+  }
+  decoder=text=>new Promise(resolve=>{
+   const id=++serial
+   pending.set(id,{text,resolve});worker.postMessage({id,text})
+  })
+ }catch{}finally{URL.revokeObjectURL(url)}
+}
+async function bytesFor(path){
+ const text=await encoded(path)
+ return decoder&&text.length>262144?decoder(text):unpack(text)
 }
 export async function binary(name){
  const path='data/'+name+'.bin'
@@ -31,35 +58,29 @@ export async function binary(name){
   if(!res.ok)throw Error('Missing '+path)
   return res.arrayBuffer()
  }
- const bytes=unpack(await encoded(path))
- return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+ const bytes=await bytesFor(path)
+ const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+ return name==='land0'||name==='land1'?unpackLand(buf):buf
 }
 export async function documentData(name){
  const path='data/'+name+'.json'
  if(!import.meta.env?.PROD)return (await fetch(base+path)).json()
  return encoded(path)
 }
-const kept=new Map()
-/** Bytes that are needed later, when there may be no connection any more. */
-export function keep(key){
- const wait=picture(key);kept.set(key,wait)
- return wait.then(()=>true,()=>{kept.delete(key);return false})
-}
 async function picture(key){
  const type=['barkN','crown','forest','forestN','twigs','twigsN','leaves','herbs','turf','turfN','shrub','shrubN','camper','bays','facing','frontages'].includes(key)?'webp':key==='details'?'png':'jpg'
- const dir=['valley','relief','evening','slopes','canopy','details'].includes(key)?'data/':'art/'
+ const dir=key.startsWith('page')||['valley','valleyMip','slopesMip','relief','evening','slopes','canopy','details'].includes(key)?'data/':'art/'
  const path=dir+key+'.'+type
  if(import.meta.env?.PROD){
    const mime=type==='jpg'?'jpeg':type
-   return new Blob([unpack(await encoded(path))],{type:'image/'+mime})
+   return new Blob([await bytesFor(path)],{type:'image/'+mime})
  }
  const r=await fetch(base+path)
  if(!r.ok)throw Error('Missing '+path)
  return r.blob()
 }
-export async function loadImage(loader,key){
- const blob=await (kept.get(key)||picture(key))
- kept.delete(key)
+export async function loadImage(loader,key,preview){
+ const blob=preview?new Blob([Uint8Array.from(atob(preview),c=>c.charCodeAt(0))]):await picture(key)
  // Decode on the browser's image threads before the renderer needs a
  // texture. Avoid a 160-megapixel synchronous decode on the first frame.
  if(globalThis.createImageBitmap){

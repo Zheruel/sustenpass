@@ -191,6 +191,17 @@ export function escarpment(bs,side,p,q,road,snow,back=false){
  if(!snow){
    // Grass holds on where a ledge is deep enough.
    const at=road.at(p.s+.5),pts=profile(road,at,side,false,back)
+   // Broken lips where a dipping bed emerges above the road. Embed the
+   // back of the slab in the face. The collision toe remains unchanged.
+   if(!back&&h>1.8&&hash(id+747)<.54){
+    const j=6+Math.floor(hash(id+19)*(FACE-7)),b=pts[j]
+    const x=Math.hypot(b[0]-at.x,b[2]-at.z),y=b[1]-at.y-at.bank*side*x
+    const radius=.24+.64*hash(id+452)
+    if(y>.87&&x>at.width+.63){
+     const dip=.278*at.c-.181*at.sn
+     shard(bs[8],at,side,x-.18,y,radius,.14+.23*hash(id+926),.58,id+172,dip,.87+.12*hash(id+27))
+    }
+   }
    for(let j=5;j<k-3;j++){
      const seed=id+j*31,a=pts[j-1],b=pts[j],deep=Math.hypot(b[0]-a[0],b[2]-a[2]),rise=b[1]-a[1]
      if(deep<.12||rise>deep*1.6||p.y>1830||hash(seed)<.4)continue

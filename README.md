@@ -4,11 +4,11 @@ Drive a 911 GT3 up the real Susten Pass in the Swiss Alps, in your browser.
 
 **Play: https://zheruel.github.io/sustenpass/**
 
-![Rain in Gadmen](public/share.jpg)
+![The GT3 on Susten Pass in daylight](public/share.jpg)
 
-One car and an empty road of 16.7 km, from Gadmen to the summit tunnel, built from Swiss survey data. The car has real weight, tyres and springs. Barriers bend and break, and so does the car. R takes it back. There is morning light, mist, rain, golden hour and dusk, a film of every drive, and a photo mode.
+One car and an empty road of 16.7 km, from Gadmen to the summit tunnel, built from Swiss survey data. The car has real weight, tyres and springs. Barriers bend and break, and so does the car. R takes it back. Watch a film of every drive or stop for a photo.
 
-The first load is about 200 MB. It needs a computer with a good graphics chip. Tested in Chrome on a Mac.
+The valley loads in stages. The road and lower-resolution terrain come first. Finer mountain textures and nearby aerial surveys stream in as you drive. The first playable frame needs about 96 MB of assets. The complete package is about 248 MB. Tested in Chrome on a Mac.
 
 ## Keys
 
@@ -23,6 +23,16 @@ The first load is about 200 MB. It needs a computer with a good graphics chip. T
 | Tab or Esc | Menu | Road, garage, settings |
 
 On a phone the left thumb steers and buttons do the rest.
+
+Open **Road** to preview a stretch on the map and elevation profile. Choose either direction to see its length, start and finish elevations, and net climb or descent. Use Q and E or the controller bumpers to change tabs.
+
+Choose **Settings → Camera motion → Reduced** for a steadier horizon, gentler changes in field of view and less vibration. The game remembers this choice when browser storage is available.
+
+## Light and picture quality
+
+There is no rain or automatic time change. **Garage → Light** offers **Daylight** (default), **Morning mist** and **Golden hour**. Your choice holds for the whole drive, including the descent. Golden hour downloads its lighting maps on first use.
+
+**Settings → Upscaling** appears with HDR rendering support. Auto reconstructs a sharper picture when the game lowers the rendering resolution. Quality allows a larger output, up to 1.5 times the width and height on smaller screens and 1.67 times on larger ones. Off keeps the output and rendering resolutions together. The game still adapts resolution to maintain frame rate.
 
 ## Run it yourself
 
@@ -42,7 +52,7 @@ How it is made: [DESIGN.md](DESIGN.md), [WORLD.md](WORLD.md), [LIGHT.md](LIGHT.m
 
 **Land:** © swisstopo. swissTLM3D, swissBUILDINGS3D, swissALTI3D, swissALTIRegio, swissSURFACE3D, swissNAMES3D and SWISSIMAGE, under the [terms for free geodata](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices), processed for this game.
 
-**Surfaces and plants** use CC0 scans from [Poly Haven](https://polyhaven.com) and [Birch bark from Denmark](https://commons.wikimedia.org/wiki/File:Birch_bark_from_Denmark.jpg) by WiseMan42 (CC0).
+**Surfaces and plants** use CC0 scans from [Poly Haven](https://polyhaven.com) and [Birch bark from Denmark](https://commons.wikimedia.org/wiki/File:Birch_bark_from_Denmark.jpg) by WiseMan42 (CC0). The roadside atlas combines [Rock Face 02](https://polyhaven.com/a/rock_face_02), [Pine Roots](https://polyhaven.com/a/pine_roots) and [Forest Floor](https://polyhaven.com/a/forest_floor) under [CC0](https://polyhaven.com/license).
 
 **Parked cars:** models from Sketchfab, by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse). All were simplified, recoloured and given other plates.
 

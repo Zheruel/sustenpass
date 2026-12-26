@@ -79,9 +79,9 @@ export function makeCar(stage,transfer=null,packed=null){
    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
      const x=Math.abs((i+.5-w/2)/w*3.2),z=(j+.5-h/2)/h*5.82
      const d=Math.hypot(Math.max(0,x-.58),Math.max(0,Math.abs(z)-1.78))
-     const broad=1.-smooth(.073,.72,d)
+     const broad=(1.-smooth(.032,.72,d))*(1-.18*smooth(.94,2.4,Math.abs(z)))
      const tyre=Math.hypot(x-.78,Math.min(Math.abs(z+1.296),Math.abs(z-1.161)))
-     p.data[(j*w+i)*4+3]=255*Math.min(.982,.83*broad+.25*(1-smooth(.09,.27,tyre)))
+     p.data[(j*w+i)*4+3]=255*Math.min(.97,.71*broad+.36*(1-smooth(.065,.31,tyre))+.13*(1-smooth(.22,.63,tyre)))
    }
    ctx.putImageData(p,0,0)
  })
@@ -101,7 +101,7 @@ export function makeCar(stage,transfer=null,packed=null){
   uniforms.dents.value=d.dents.length;uniforms.rubs.value.set(...d.rubs)
   d.dents.forEach((q,i)=>{uniforms.dentA.value[i].set(q.r,q.h,.191-q.f,q.size);uniforms.dentB.value[i].set(-q.dr,-q.dh,q.df,q.deep)})
  }
- const wipe=wipers(stage,ext,materials.opaque)
+ wipers(ext,materials.opaque)
  let then=NaN,ember=0
  // From where one drives, a pixel covers several millimetres of car. What is
  // smaller goes: see lean.js. Near cameras and large pictures get it all.
@@ -129,7 +129,6 @@ export function makeCar(stage,transfer=null,packed=null){
  plate(text='BE · 911 992'){ext.userData.plate(String(text).toUpperCase().slice(0,16))},
  update(c,mode){
   interior(c,mode)
-  wipe(c)
   materials.uniforms.glassFade.value=mode===2?0:1
   scaffold.children.slice(1,5).forEach(w=>w.visible=mode===0)
   root.position.set(c.x,c.y+.004,c.z)
@@ -161,6 +160,6 @@ export function makeCar(stage,transfer=null,packed=null){
   wheels.forEach(fn=>fn(c))
   materials.uniforms.braking.value=smooth(.03,.24,c.brake)
   materials.uniforms.backing.value=c.gear===0?1:0
-  glow.visible=mode===0&&(stage.u.nightfall.value>.02||stage.u.shade.value>.02)
+  glow.visible=mode===0&&stage.u.shade.value>.02
  }}
 }

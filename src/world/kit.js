@@ -66,7 +66,7 @@ const fragment=common+tone+`
    vec3 r=reflect(-e,n);base*=.86+.22*fb(vL.xz*31.+vL.y*17.);
    gloss=.5;
   }else if(style==9.)wrap=.35;
-  else if(style==10.)glow=.05+nightfall*(.8+.2*sin(t*3.+vL.x*9.+vL.z*5.));
+  else if(style==10.)glow=.05;
   float nl=dot(n,sun),direct=sqrt(clamp((nl+wrap)/(1.+wrap),0.,1.));
   float open=clamp(daylight(vP).b,.45,1.);
   vec3 col=base*sumLight(skyTone(n.y)*open,sunTone()*direct*vis);

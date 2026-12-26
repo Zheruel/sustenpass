@@ -24,6 +24,13 @@ export const woodFinish=`
                  +normalize(V+vec3(1e-14))*bevel.y*sign(uv.y-.5);
    n=normalize(n+roundEdge*.79);
   }
+  // A pair of recessed fasteners in each broad balcony board.
+  if(near>.01&&min(size.x,size.y)>.074){
+   vec2 stud=(abs(uv-.5)-.5)*size+vec2(.028,.035);
+   float aa=max(.0005,fwidth(length(stud)));
+   float metal=1.-smoothstep(.002,.004+aa,length(stud));
+   colour=mix(colour,vec3(.209,.182,.146),metal*near*(1.-smoothstep(.003,.018,aa)));
+  }
   float ash=smoothstep(.367,.711,stain);
   if(painted){
    float worn=max(bevel.x,bevel.y)*.57+.26*ash;

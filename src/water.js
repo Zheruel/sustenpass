@@ -66,7 +66,8 @@ const foamFragment=`
     float a=fb(p),b=fb(p*2.712),c=fb(p*.561+vec2(0.,-.61*t));
     float rim=smoothstep(.38,1.,abs(vUV.x));
     float foam=smoothstep(.185,.72,a*.51+b*.27+c*.22-vUV.y*.025);
-    float coverage=(.127+.745*foam)*(1.-rim)*(1.-smoothstep(102.,325.,d));
+    float far=smoothstep(180.,680.,d);
+    float coverage=mix(.127+.745*foam,.52,far)*(1.-rim)*(1.-smoothstep(720.,1170.,d));
     vec3 rgb=mix(vec3(.329,.384,.396),vec3(.98,.985,.99),foam);
     rgb*=.576*skyTint+.43*sunTint*shadeAt(vP,vec3(0.,1.,0.));
     gl_FragColor=vec4(fogged(rgb,vP,d),coverage*vC.x);
@@ -78,7 +79,8 @@ function cascades(stage,entries) {
     const dx=endX-x,dz=endZ-z
     const l=Math.hypot(dx,dz)
     if(stage.world.streams.cover(x,z)>.42||l<.13||y-endY<.45||y-endY<.38*l)continue
-    const tile=Math.floor(x/110)*200+Math.floor(z/110)
+    const distant=y-endY>1.8&&width>.48
+    const tile=(Math.floor(x/110)*200+Math.floor(z/110))*2+Number(distant)
     if(!tiles.has(tile))tiles.set(tile,new Batch())
     const b=tiles.get(tile)
     const src=[x,y+.035,z],dst=[endX,endY-.028,endZ],right=[-dz/l,0,dx/l]
@@ -98,10 +100,10 @@ function cascades(stage,entries) {
       }
     }
   }
-  for(const batch of tiles.values()){
+  for(const [key,batch] of tiles){
     const mesh=batch.mesh(material,stage.scene,false)
     const bound=mesh.geometry.boundingSphere
-    stage.chunk(mesh,bound.center,bound.radius,330)
+    stage.chunk(mesh,bound.center,bound.radius,(key&1)?1170:330)
     mesh.renderOrder=5
   }
 }

@@ -13,12 +13,20 @@ import {cutShader} from './cuttings.js'
 import {bore} from './tunnel.js'
 import * as T from 'three'
 import {shader,basicVertex,vec,Batch,face,pos,box,add,mult} from './graphics.js'
-import {mix,clamp,smooth} from './route.js'
+import {mix,clamp,smooth,heaveAt} from './route.js'
 
 const pavement=grainy+`
-uniform sampler2D asphalt,asphaltN,cracks,earth,earthN,sealant;
-varying vec4 vEdge;
-varying vec3 vDrain;
+uniform sampler2D asphalt,asphaltN,cracks,earth,earthN,sealant,banks;
+uniform int bankCount;
+vec4 bankAt(int i,float l){
+ int j=clamp(i,0,bankCount-1);
+ ivec2 uv=ivec2((j%32)*12,j/32);
+ vec4 centre=.5*(texelFetch(banks,uv+ivec2(4,0),0)+texelFetch(banks,uv+ivec2(5,0),0));
+ vec4 edge=texelFetch(banks,uv+ivec2(l<0.?0:9,0),0);
+ return mix(centre,edge,min(1.,abs(l)/2.65));
+}
+varying float vLine;varying vec4 vEdge;
+varying float vWalk;
 float stripe(float x,float w,float aa){return 1.-smoothstep(w-aa,w+aa,abs(x));}
 void main(){
   float l=vUV.x,s=vUV.y,w=vC.x;
@@ -28,6 +36,13 @@ void main(){
   float aa=min(.185,fwidth(l)*.55+.002);
   vec2 ground=vP.xz;
   vec2 coord=mat2(.414,-.27,.27,.414)*ground;
+  // Offset the aggregate lookup by its relief along the actual sightline.
+  // Limit parallax at grazing angles and beneath the white paint.
+  if(d<14.){
+    float high=textureLod(asphalt,coord,0.).g-.24;
+    vec2 shift=eye.xz*(.0038*high*(1.-smoothstep(6.,14.,d))/max(.24,dot(eye,normalize(vN))));
+    coord+=mat2(.414,-.27,.27,.414)*shift;
+  }
   vec3 tex=texture2D(asphalt,coord).rgb;
   vec3 a=texture2D(asphaltN,coord).xyz*2.-1.;
   // Close by the photo of old asphalt lies at its true size; the same photo
@@ -43,12 +58,17 @@ void main(){
   float lane=abs(abs(l)-w*.5-.07*sin(s*.0505)+vEdge.x*.169*sign(l));
   float bend=abs(vEdge.x);
   float vergeWidth=.126+.351*nz(vec2(s*.357,sign(l)*29.))+.165*macro;
-  float drain=vEdge.y,walk=vDrain.z;
+  float drain=vEdge.y,walk=vWalk;
   float slush=vEdge.z;
   float lot=vEdge.w;
   float snowLine=smoothstep(2080.,2210.,vP.y);
   float dark=1.-smoothstep(.064,.41,abs(lane-.825));
   float rubber=1.-smoothstep(.12,.79,abs(lane-.78));
+  // The recorded driving line cuts across the standard road wear in bends.
+  float racing=1.-smoothstep(.075,.37+aa,abs(abs(l-vLine+.038*(macro-.5))-.784));
+  float load=smoothstep(.04,.65,bend)*(.62+.38*macro)*(1.-lot);
+  rubber=mix(rubber,max(rubber*.64,racing),load);
+  dark=max(dark,racing*load);
   // Keep a band of aggregate visible after the millimetre stones
   // have fallen below a pixel. World space keeps it still under steering.
   vec2 bed=mat2(.108,.076,-.076,.108)*ground;
@@ -57,12 +77,21 @@ void main(){
   float grains=grit.g-texture2D(asphalt,bed,2.4).g;
   // Sections paved at different times have different aggregate and binder.
   // Joints wander across the carriageway with the direction of the paver.
-  float course=(s+.21*l+1.12*macro)/83.,job=floor(course),roll=noise(vec2(job,51.));
+  // Maintenance boundaries follow the road. The paver changes lanes
+  // on longer works, leaving a faint longitudinal seam.
+  float work=s+21.*sin(s*.0101)+12.*sin(s*.0223);
+  float lap=abs(l+.097*(macro-.5)+.043*sin(s*.083));
+  float course=(work+.21*l+1.12*macro+step(.0,l)*.51)/83.,job=floor(course),roll=noise(vec2(job,51.));
   float season=mix(noise(vec2(job-1.,51.)),roll,smoothstep(0.,.004,fract(course)));
   float mottled=.163*(b.g-.32)+.15*(c.g-.32)+.073*(macro-.5)+.043*(season-.52);
-  float tyre=(.013*dark+.023*rubber)*(1.+bend*.83);
+  float binder=smoothstep(.36,.79,season);
+  float jointAA=min(.21,.5*fwidth(work)+.004);
+  float jointLine=stripe(min(fract(course),1.-fract(course))*83.,.032,jointAA);
+  float tyre=(.016*dark+.027*rubber)*(1.+bend*.83)*mix(.73,1.17,binder);
   float base=.274+(tex.g-.228)*mix(.78,.46,1.-closeG)+max(chip,-.04)*.22+mottled-tyre*1.12;
-  base+=clamp(grains,-.08,.105)*(1.05-.33*dark)*(1.-smoothstep(24.,86.,d));
+  base-=.031*binder+.059*jointLine*(1.-smoothstep(12.,38.,d));
+  base-=.021*stripe(lap,.013+.006*macro,aa)*(1.-smoothstep(8.,39.,d));
+  base+=clamp(grains,-.08,.105)*mix(1.18,.79,binder)*(1.05-.33*dark)*(1.-smoothstep(24.,86.,d));
   base+=.024*(nz(vec2(l*3.,s*.055))-.5)+.016*(nz(vec2(l*9.,s*.28))-.5);
   // Wheels polish the stones; beside their tracks and at the edges the binder
   // has gone, stones stand out, and in the oldest stretches it is cracked.
@@ -131,6 +160,7 @@ void main(){
     fresh*=near;
     base=mix(base,base*.69+.023+.076*grains,fresh);
     base=mix(base,.073+.11*grain+.045*macro,tar*.94);
+    base+=.028*(1.-smoothstep(9.,31.,d))*tar*(1.-tar)*(2.*grains+macro-.64);
   }
   // Frost lifts the margin first. Short transverse splits meet a ragged
   // seam running along the joint between the shoulder and the wearing course.
@@ -168,7 +198,17 @@ void main(){
     base*=1.-.392*arcs*tight*deposit*(1.-.56*slush);
   }
 
-  vec3 road=vec3(1.004,.996,.992)*base;
+  // The patch binder is smoother than the older, exposed aggregate.
+  // Keep the crown of the road cool grey, with warm ground-in fines at its edge.
+  float polishBand=rubber*(1.-aged*.65)*(1.-tar);
+  float ochre=border*(.34+.66*wear)*(1.-lot)*(1.-vC.y);
+  vec3 road=mix(vec3(.985,.993,1.012),vec3(1.126,1.034,.907),ochre)*base;
+  if(closeG>.01){
+    float stoneHeight=tex.g+.61*grains;
+    float pit=1.-smoothstep(.042,.122,stoneHeight+.035*oil);
+    float flint=smoothstep(.38,.60,stoneHeight)*(.4+.6*streak);
+    road+=closeG*(1.-.78*tar)*(.062*flint-.032*pit)*(1.-.52*polishBand);
+  }
   float paint=smoothstep(.10,.36,b.g)*.36+.64;
   float dash=mod(s+1.5,9.);
   float dashAA=min(1.,fwidth(s)*.5);
@@ -183,6 +223,7 @@ void main(){
   chips*=1.-.52*smoothstep(.119,.263,.30-grain)*(.53+.47*macro);
   stripeVal*=1.-lot*.825;
   stripeVal*=1.-.48*apron*loss;
+  stripeVal*=1.-.31*racing*load*smoothstep(.29,.64,loss+.25*season);
   chips*=1.-.4*smoothstep(.61,.85,loss+.28*(macro-.5)+.11*crumbling+.10*(season-.5))*(1.-smoothstep(18.,54.,d));
   road+=vec3(.029,.023,.012)*(loss-.5)*(1.-smoothstep(6.,24.,d));
   road=mix(road,vec3(.815,.81,.76)*chips,paint*stripeVal);
@@ -193,7 +234,10 @@ void main(){
   road=mix(road,vec3(.842,.579,.118)*(.82+.18*paint)*fade,yellow);
   vec4 stones=texture(soil,vec3(ground/1.35,8.));vec3 gravel=stones.rgb;
   float brk=nz(vP.xz*4.85)-.5;
-  float chipEdge=.123*brk+.213*(gravel.g-.43)+.167*(macro-.5);
+  // Short lengths of crumbling asphalt expose the adjoining fines.
+  float erosion=smoothstep(.57,.77,nz(vec2(s*.32,sign(l)*31.))+.16*brk);
+  float chipEdge=.123*brk+.213*(gravel.g-.43)+.167*(macro-.5)-erosion*(.048+.073*gravel.g);
+  chipEdge+=((nz(ground*5.7)-.5)*.084+(macro-.5)*.125)*(1.-lot)*(1.-binder*.58);
   float off=(1.-smoothstep(-.058,.061,edge+chipEdge))*(1.-lot)*(1.-walk);
   // Fine dark grit collects against the asphalt. Beyond the gravel,
   // break up the contact with the grass before the road mesh drops away.
@@ -220,6 +264,13 @@ void main(){
   float slots=step(.44,fract(s*14.))*stripe(s-26.*floor(s/26.)-5.,.226,dashAA);
   road=mix(road,vec3(.417,.429,.435)*(.814+.37*grain-.494*slots),gutter);
   road*=1.-gutter*.16*stripe(mod(s,1.3)-.65,.018,dashAA);
+  if(d<52.&&gutter>.01){
+    float bevel=abs(edge+.096);
+    float groove=stripe(bevel-.074,.009,aa);
+    float fines=nz(ground*4.21);
+    road*=1.-gutter*(.32*groove+.16*(1.-smoothstep(.0,.065,bevel))+.16*fines);
+    road+=.074*gutter*stripe(bevel-.088,.006,aa);
+  }
   // Recessed cast iron storm drains against the kerb, with a bright worn
   // rim, a cross brace and separate bars. Fade the slots below a pixel.
   if(d<70.&&abs(edge)<.58){
@@ -259,7 +310,7 @@ void main(){
   // Where the sun hardly comes and before a tunnel the road dries last.
   vec3 fieldD=daylight(vP);
   float mouth=smoothstep(.02,.3,vC.y)*(1.-smoothstep(.5,.98,vC.y));
-  float dank=smoothstep(.50,.56,nz(vec2(s*.055,l*.21+3.))*.62+nz(vec2(s*.21,l*.55))*.2+macro*.16+.10*brk+.12*(grain-.25))*max((1.-smoothstep(.10,.55,fieldD.g))*(1.-.75*smoothstep(.3,1.,nightfall)),mouth);
+  float dank=smoothstep(.50,.56,nz(vec2(s*.055,l*.21+3.))*.62+nz(vec2(s*.21,l*.55))*.2+macro*.16+.10*brk+.12*(grain-.25))*max((1.-smoothstep(.10,.55,fieldD.g)),mouth);
   dank*=1.-smoothstep(120.,300.,d);wet=max(wet,dank*.28);
   wet*=1.-lot*(.463+.537*smoothstep(-.043,.219,-edge));
   if(s>220.&&s<655.&&abs(l)<2.){
@@ -271,59 +322,36 @@ void main(){
     vec3 lid=vec3(.245,.234,.226)*(.67+.43*grain+.31*stud-.59*ring+.34*stripe(rad-.265,.008,aa));
     road=mix(road,lid,1.-smoothstep(.35-aa,.35+aa,rad));
   }
-  // Rain: a film of water everywhere, puddles in the ruts and where the road
-  // sags, rings where the drops fall.
-  float soaked=rain*(1.-vC.y),lake=0.,water=0.;
-  if(soaked>.01){
-    // Bank puts runoff on one shoulder. A dip in the surveyed profile
-    // holds water, while the steep ramps drain between the showers.
-    float fall=smoothstep(.009,.094,length(n.xz));
-    float lowSide=smoothstep(-.021,.028,-vDrain.x*sign(l));
-    float channel=(.38+.62*lowSide)*(1.-smoothstep(.07,.72,edge+.18*brk));
-    vec2 dip=vec2(s*.24,l*1.12)+vec2(.65*brk,.83*macro);
-    float basin=.38*nz(dip)+.28*nz(dip*.31+9.)+.19*macro+.15*nz(ground*1.84);
-    float tread=.44*rubber+.56*dark;
-    float ruts=tread*(.11+.23*(nz(vec2(s*.18,l*3.1))-.5));
-    float pocket=.097*vDrain.y+.112*channel-.093*fall-.041*fresh;
-    float fill=basin+pocket+ruts+.103*brk-.36*(grain-.28)+.047*(nz(ground*12.)-.5);
-    float aaWet=min(.077,.39*fwidth(fill));
-    lake=smoothstep(.611-aaWet,.647+aaWet,fill)*(1.-off);
-    // The broken film between puddles still catches a soft reflection.
-    // Paint and gravel have a different response from polished bitumen.
-    water=clamp(.236+.32*(basin-.5)+.067*tread+.58*lake+.119*tar+.105*channel
-                -.044*aged-.043*fall+.087*brk-.982*grains,0.,1.);
-    water*=1.-.67*off;
-    water*=1.-.61*stripeVal;
-    if(d<26.){
-      for(int i=0;i<2;i++){
-        vec2 q=ground*(i==0?4.2:6.1)+float(i)*13.7,id=floor(q);
-        float h=noise(id+31.),k=fract(t*(1.1+.7*h)+h*7.);
-        vec2 f=fract(q)-.5-(vec2(h,noise(id+7.))-.5)*.43;
-        float front=length(f)-sqrt(k)*.337;
-        float ring=(1.-smoothstep(.0,.069,abs(front)))*(1.-k)*step(.35,h)*(1.-smoothstep(12.,26.,d));
-        ripple+=normalize(f+.001)*ring*sin(front*47.)*(.09+.46*lake)*soaked;
-      }
-    }
-    wet=max(wet,soaked*(.38+.35*water+.27*lake));
-  }
-  float pigment=max(stripeVal,yellow)*paint*soaked;
-  road+=vec3(.039,.032,.014)*soaked*(.37+.63*grain)*(1.-lake);
-  road*=1.-max(.436*wet,.52*dank)*(1.-.72*pigment);
-  road*=1.-.133*soaked*(1.-.72*pigment);
+  road*=1.-max(.436*wet,.52*dank);
   vec3 stone=texture2D(earthN,ground*.51).xyz*2.-1.;
   // Transform each scan's tangent frame back onto the road.
   vec2 rough=mat2(.838,.546,-.546,.838)*a.xy+mat2(.818,-.575,.575,.818)*slope*.74;
-  rough*=.94*(1.-.27*dark)*(1.-.8*max(tar,max(lake,melt)));
+  rough*=.94*(1.-.27*dark)*(1.-.8*max(tar,melt));
   vec3 N=normalize(n+vec3(rough.x,0.,rough.y)+vec3(ripple.x,0.,ripple.y)*.5+vec3(stone.x,0.,stone.y)*off*.54);
-  float vis=shadeAt(vP,n);
+  float vis=shadeFor(vP,n,fieldD.g);
+  if(d<112.&&vC.y<.01&&fieldD.g>.3){
+    float awayFromCar=smoothstep(3.,7.,distance(vP.xz,carPos.xz));
+    vis=mix(vis,dapple(vP,vis),.51*awayFromCar*fieldD.g);
+  }
   float tunnel=vC.y;
   vec3 color=lit(road,N,vis,fieldD.b);
-  color=mix(color,vec3(dot(color,vec3(.26,.64,.1)))*mix(vec3(.996,1.,1.014),vec3(1.051,1.017,.956),soaked),.84*(1.-yellow));
+  color=mix(color,vec3(dot(color,vec3(.26,.64,.1)))*vec3(.996,1.,1.014),.84*(1.-yellow));
+  if(d<120.&&tunnel<.1){
+    float cell=s*.25;
+    vec4 bank=mix(bankAt(int(cell),l),bankAt(int(cell)+1,l),fract(cell));
+    float nearLight=(1.-smoothstep(74.,120.,d))*(1.-.77*vis);
+    color*=1.-bank.a*.22*nearLight;
+    color+=road*bank.rgb*sunTint*.41*nearLight;
+  }
   float grazing=pow(1.-abs(dot(eye,n)),5.);
   float gloss=pow(max(0.,dot(N,normalize(eye+sun))),16.);
   float polish=.74+.25*dark+.20*rubber-.19*aged;
   color+=skyLight(vec3(.087,.099,.117))*grazing*(.29+vis*.71)*polish;
   color+=sunLight(vec3(.125,.124,.119))*gloss*vis*(1.+1.6*tar+1.1*dark*(1.-aged)-.4*aged);
+  // A broad glancing highlight along the smooth wheel paths. Fade
+  // the grain before it becomes smaller than one screen sample.
+  float sheen=pow(max(0.,dot(n,normalize(sun+eye))),33.);
+  color+=sunLight(vec3(1.,.952,.873))*vis*sheen*(.033+.079*polishBand+.042*tar+.018*binder)*(1.-off);
   color+=tar*grazing*skyLight(vec3(.039,.042,.049))*(.48+.52*vis);
   vec3 reflection=reflect(-eye,normalize(mix(n,N,.093-.058*shine+.16*melt)));
   float poolMask=max(shine*smoothstep(.706,.819,puddle+.067*(macro-.5)),max(melt*.75,dank*(.42+.4*smoothstep(.42,.6,puddle))));
@@ -338,7 +366,9 @@ void main(){
   under+=vec3(.103,.101,.098)*spill*spill*grazing;
   under+=vec3(.269,.383,.592)*road*entrance(s);
   color=mix(color,mix(under,vec3(dot(under,vec3(.28,.62,.1)))*vec3(1.015,1.,.984),.85),tunnel);
-  gl_FragColor=vec4(fogged(color,vP,d),soaked>.01?2.+soaked*water:1.);
+  float hot=vis*(1.-tunnel)*(1.-off)*(1.-wet)*smoothstep(.26,.55,sun.y);
+  hot*=smoothstep(24.,54.,d)*(1.-smoothstep(95.,155.,d))*(1.-smoothstep(1560.,1950.,vP.y));
+  gl_FragColor=vec4(fogged(color,vP,d),1.+hot);
 }`
 
 const objectShader=grainy+`
@@ -383,10 +413,6 @@ void main(){
   } else ${cutShader}
   float vis=shadeAt(vP,n);
   vec3 col=lit(base,normal,vis,ao);
-  if(style==11.&&soak>.02){
-    vec3 r=reflect(normalize(vP-cameraPosition),normal);
-    col+=skyColour(vec3(r.x,abs(r.y),r.z))*soak*(.065+.18*pow(1.-abs(dot(normal,r)),4.));
-  }
   if(style==8.||style==3.){
     if(soak>.02){
       // Water runs over the face. Its glints travel down.
@@ -417,15 +443,15 @@ void main(){
   } else if(style==6.) {
     ${galvanized}
   } else if(style==7.){
-    col=vC*mix(.58,2.7,max(shade,.6*nightfall))*(.85+.22*vis);
+    col=vC*mix(.58,2.7,shade)*(.85+.22*vis);
     if(vUV.x>2.9){
       vec2 uv=vUV-vec2(3.5,.5);
       float edge=max(abs(uv.x),abs(uv.y));
       vec2 dots=uv*vec2(13.,24.);
       float prism=cos(dots.x*6.283)*cos(dots.y*6.283);
       float facets=.14*prism*(1.-smoothstep(.16,.68,length(fwidth(dots))));
-      float lampLight=sat(lamp(vP)*1.75)*max(shade,nightfall);
-      col=vC*((.455+.292*vis+facets)*(1.-.56*nightfall)+lampLight*2.1)*(.53+.47*smoothstep(.0,.072,.5-edge));
+      float lampLight=sat(lamp(vP)*1.75)*shade;
+      col=vC*((.455+.292*vis+facets)+lampLight*2.1)*(.53+.47*smoothstep(.0,.072,.5-edge));
     }
   }
   gl_FragColor=vec4(fogged(col,vP,d),1.);
@@ -459,6 +485,9 @@ function roadSide(bs,side,p,q,road,stage,charts){
   const stand=(kind,l,r,h,run)=>{const part=note(bs,run),at=pos(p,l);Object.assign(stage.world.mark(at[0],at[2],r,kind,h),{part,s,y:at[1]})}
   if(p.tunnel||q.tunnel)return
   if(kind!==7&&road.openings[side>0?1:0][p.s]>.24)return
+  // Wind and wheels gather chips and dry leaves along the open shoulder.
+  if(!bridge&&(kind===0||kind===1||kind===4)&&hash(19*p.s+side*7)>.937)
+    silt(bs[15],p,q,side,219*p.s+side,.042+.076*hash(71*p.s))
   if(bridge)keep(()=>bridgeRail(bs,p,q,side,!road.val(s-1,9)||boundary(road,s-1,side)!==2,end))
   else if(kind===1||kind===6)keep(()=>{
     if(kind===1)barrier(bs,p,q,road,side)
@@ -541,8 +570,24 @@ function roadSide(bs,side,p,q,road,stage,charts){
     stand('post',l,.06,1,()=>delineator(bs,p,l,side))
   }
 }
-export function roadway(stage,data){
-  const pavementVS='attribute vec4 margin; varying vec4 vEdge; attribute vec3 drainage; varying vec3 vDrain;\n'+basicVertex.replace('vP=position;','vEdge=margin; vDrain=drainage; vP=position;')
+// Small clusters on the sloping shoulder, below the painted edge.
+function shoulderChips(batch,p,s){
+ if(p.tunnel||p.bridge||hash(s+1519)>.19)return
+ const side=hash(s+271)<.5?-1:1
+ if((side<0?p.left:p.right)>=3)return
+ let seed=s*17
+ const next=()=>hash(seed+=33)
+ for(let j=0;j<6;j++){
+  const gap=.09+next()*.26,f=next()*.82,r=.009+.033*next()**2
+  const tone=.146+next()*.245,c=[tone,tone*.98,tone*.93]
+  const point=(x,z,h)=>pos(p,side*gap+side*p.width+x,h-(gap+side*x)*.048/.44,f+z)
+  const top=point(0,0,r*.57),a=next()*6.28
+  const edge=t=>point(r*Math.cos(t),r*1.35*Math.sin(t),-.003)
+  for(let k=0;k<4;k++)batch.tri(edge(a+k*Math.PI/2),edge(a+(k+1)*Math.PI/2),top,c,[[0,6],[1,6],[.51,6.122]])
+ }
+}
+export function roadway(stage,data,line){
+  const pavementVS='attribute float driven;attribute vec4 margin; varying float vLine;varying vec4 vEdge; attribute float walkEdge; varying float vWalk;\n'+basicVertex.replace('vP=position;','vLine=driven; vEdge=margin; vWalk=walkEdge; vP=position;')
   against(stage.world);quarry(data.crag);stage.fixtures={[-1]:new Map(),1:new Map()}
   const road=stage.road,asphalt=shader({...stage.u,sealant:{value:sealMap()}},pavement,pavementVS)
   const materials=stage.solids=objectMaterials(stage),cuts=[]
@@ -553,7 +598,7 @@ export function roadway(stage,data){
   bridges(stage)
   ;(stage.alive||=[]).push(()=>{const p=stage.camera.position;for(const [near,far,c,r] of cuts)far.visible=!(near.visible=p.distanceToSquared(c)<r*r)})
   for(let start=0;start<road.end;start+=160){
-    const stop=Math.min(road.end,start+160),extra=[],flow=[],lane=new Batch(),bs=materials.map(()=>new Batch())
+    const stop=Math.min(road.end,start+160),extra=[],paths=[],driven=[],chips=new Batch(),lane=new Batch(),bs=materials.map(()=>new Batch())
     const b=new T.Group()
     const mid=road.at((start+stop)/2)
     stage.scene.add(b)
@@ -561,23 +606,23 @@ export function roadway(stage,data){
     let p=road.at(start)
     for(let s=start;s<=stop;s++){
       const q=road.at(s)
+      if(s<stop)shoulderChips(chips,q,s)
       const n=[-q.c*q.grade+q.sn*q.bank,1,-q.sn*q.grade-q.c*q.bank]
       const solid=smooth(.008,.015,Math.abs(road.val(s+8,3)-road.val(s-8,3))/16)
       const cover=smooth(-2.2,6,road.shelter(s))
       const info=[q.width,cover,Math.max(cover,solid)]
-      const dip=clamp((road.val(s+6,5)-road.val(s-6,5))*27,-1,1)
       const w=q.width
-      const cross=[-w-.831,-w-.44,-w,0,w,w+.44,w+.831]
+      const cross=[-w-.831,-w-.44,-w,-w*.5,0,w*.5,w,w+.44,w+.831]
       for(let j=0;j<cross.length;j++){
         const lat=cross[j]
-        const y=j===0||j===6?-.215:j===1||j===5?-.048:0
+        const y=j===0||j===8?-.215:j===1||j===7?-.048:heaveAt(s,lat,q.tunnel)
         const kind=lat<0?q.left:q.right
         const snowy=kind===5?1:0
         const channel=kind===4||kind===3?1:0
         const hard=lat>0&&s>10955&&s<11040||lat<0&&s>15920&&s<15961||s>15969&&s<16044
         const corner=road.val(s+(lat>0?15:-15),4)
         extra.push(clamp((q.curve+corner*.43)*14,-1,1),channel,snowy,hard?1:0)
-        flow.push(q.bank,dip,kind===7?1:0)
+        paths.push(kind===7?1:0);driven.push(line?.[s]||0)
         const i=lane.vertex(pos(q,lat,y),n,lat,s,info)
         if(s>start&&j>0)lane.join(i-cross.length-1,cross.length)
       }
@@ -588,9 +633,15 @@ export function roadway(stage,data){
       p=q
     }
     for(const entry of approaches)if(entry[0]>=start&&entry[0]<stop)looseGravel(bs[15],stage.world,entry)
+    const stones=chips.mesh(materials[11],b,false)
+    if(stones){
+      const {center,radius}=stones.geometry.boundingSphere
+      stage.chunk(stones,center,radius,32)
+    }
     const deck=lane.mesh(asphalt,b,false)
+    deck.geometry.setAttribute("driven",new T.Float32BufferAttribute(driven,1))
     deck.geometry.setAttribute("margin",new T.Float32BufferAttribute(extra,4))
-    deck.geometry.setAttribute("drainage",new T.Float32BufferAttribute(flow,3))
+    deck.geometry.setAttribute("walkEdge",new T.Float32BufferAttribute(paths,1))
     bs.forEach((batch,j)=>{
       const mesh=batch.mesh(materials[j],b,j!==7)
       if(!mesh)return

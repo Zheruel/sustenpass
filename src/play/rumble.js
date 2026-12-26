@@ -12,8 +12,8 @@ export class Rumble{
     const speed=smooth(1,25,Math.abs(c.u)),phase=now*.03
     // Fine buzz as the front tyres approach their peak, coarse once they slide.
     const edge=smooth(.075,.15,Math.abs(c.slipF))*speed,slide=smooth(.06,.3,Math.abs(c.slide))*speed
-    const weak=active?clamp(.34*edge+.5*c.abs*(.5+.5*Math.sin(phase*7))+.3*c.wheelSpin+.28*(c.limiter>0)+.3*c.rough*speed+.02*speed*c.rpm/9000,0,1):0
-    const strong=active?clamp(this.kick+.55*slide+.6*c.rough*speed*(.6+.4*Math.sin(c.travel*2.2))+.7*c.scrape*(c.contact?1:0),0,1):0
+    const weak=active?clamp(.19*edge+.23*(c.scrubF||0)+.5*c.abs*(.5+.5*Math.sin(phase*7))+.3*c.wheelSpin+.28*(c.limiter>0)+.3*c.rough*speed+.02*speed*c.rpm/9000,0,1):0
+    const strong=active?clamp(this.kick+.44*slide+.21*(c.scrubR||0)+.6*c.rough*speed*(.6+.4*Math.sin(c.travel*2.2))+.7*c.scrape*(c.contact?1:0),0,1):0
     if(weak+strong<.015&&!this.sent)return
     this.sent=weak+strong>=.015
     try{

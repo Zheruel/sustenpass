@@ -140,7 +140,7 @@ export function crestMap(){
    c.strokeStyle='#f8da8e';c.lineWidth=4;c.stroke(edge)
  })
 }
-function foil(map,stage,litPlate=false){
+function foil(map,stage,litPlate=false,player=true){
  return new T.ShaderMaterial({
    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-6,uniforms:{...stage.u,film:{value:map}},side:T.DoubleSide,transparent:false,
    vertexShader:`
@@ -170,14 +170,14 @@ function foil(map,stage,litPlate=false){
       ${litPlate?`
       vec2 offset=vec2(abs(tex.x-.5)-.288,(1.-tex.y)*.188);
       float reach=.22+.78/(1.+35.*dot(offset,offset));
-      vec3 lamp=base*vec3(.445,.454,.46)*max(nightfall,shade)*reach;
+      vec3 lamp=base*vec3(.445,.454,.46)*shade*reach;
       litInk=sqrt(litInk*litInk+lamp*lamp);`:''}
-      gl_FragColor=vec4(litInk,1.);
+      gl_FragColor=vec4(litInk,${player?'-2.':'1.'});
     }`
  })
 }
 /** A number plate as a material, for the cars of others at half the size. */
-export const plate=(stage,rear,text)=>foil(numericPlate(rear,text,.4),stage)
+export const plate=(stage,rear,text)=>foil(numericPlate(rear,text,.4),stage,false,false)
 export function insignia(ext,stage){
  const skins=[foil(numericPlate(false),stage),foil(numericPlate(true),stage,true)]
  decal(ext,skins[0],.3,.08,[0,.38257,-2.34372],[-.116,Math.PI,0])

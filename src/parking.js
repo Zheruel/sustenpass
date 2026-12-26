@@ -109,7 +109,6 @@ export const bayLight=`
    }
    vec4 env=textureLod(bays,bayUV(travel),gloss);
    vec3 light=mix(skyTint,sunTint,.39)*vec3(.992,.982,.981);
-   light*=1.-nightfall*.46;
    vec3 scene=env.rgb*light/.777;
    float cloud=smoothstep(.934,1.,env.a);
    return mix(scene,skyColour(travel),cloud);

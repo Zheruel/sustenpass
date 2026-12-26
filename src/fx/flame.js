@@ -116,13 +116,13 @@ export class Flame{
    }
    // The engine has just caught.
    if(!this.awake&&!c.playback&&u<3&&c.rpm>400){this.awake=true;for(let i=0;i<9;i++)puff(.22,.6,1.6,.8+1.2*R(),[.78,.79,.82],-.05*i)}
-   // Breath in cold air: up at the pass and after sunset, standing or creeping.
-   const cold=Math.max(Math.min(1,Math.max(0,(c.y-1750)/350)),this.stage.u.nightfall.value*.8)*(1-Math.min(1,u/5))*Math.max(0,1-c.rpm/3600)
+   // Breath in cold air: up at the pass, standing or creeping.
+   const cold=Math.min(1,Math.max(0,(c.y-1750)/350))*(1-Math.min(1,u/5))*Math.max(0,1-c.rpm/3600)
    this.due+=cold*11*dt;for(;this.due>1;this.due--)puff(.20+.08*R(),.46,1.7,.7+.5*R(),[.92,.94,.98],R()*dt)
   }
   const on=this.level>.03
   this.mesh.visible=on
   if(on&&this.stage.body){this.mesh.matrixWorld.copy(this.stage.body.matrixWorld);this.u.floor_.value.copy(this.stage.vehicle.matrixWorld)}
-  this.u.level.value=this.level;this.u.dark.value=Math.max(this.stage.u.nightfall.value,this.stage.u.shade.value)
+  this.u.level.value=this.level;this.u.dark.value=this.stage.u.shade.value
  }
 }

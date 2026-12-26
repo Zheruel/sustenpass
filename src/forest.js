@@ -50,7 +50,9 @@ const vert=common+wind+coat+`
     vP=origin.xyz+vec3(offset.x,-abs(mixins.y)+position.y*(h+abs(mixins.y)),offset.y);
     vec3 air=breeze(origin.xz,t);
     vP.xz+=air.xy*(.11+.012*h)*position.y*position.y*(broad>.5?1.35:.8);
+    vP.x+=form.x*.084*position.y*position.y*sin(dot(origin.xz,vec2(.53,.252)));
     vP.z+=h*position.y*form.w;
+    if(broad<.5)vP.xz+=vec2(.11,-.052)*smoothstep(1370.,2010.,origin.y)*form.x*height*height;
     vColour=foliage(origin.xz,broad>.5?2.:float(species==6.||species==7.));
     gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
   }`
@@ -66,6 +68,16 @@ const frag=`
       gl_FragColor=vec4(1.);
     #else
       vec2 ua=vec2(vUV.x,(vUV.y+vPair.x)*.25),ub=vec2(vUV.x,(vUV.y+vPair.y)*.25),dx=dFdx(vUV)*vec2(1.,.25),dy=dFdy(vUV)*vec2(1.,.25);
+      // Slightly different growth on each side of the tree. Anchor the
+      // central trunk and keep all samples inside this atlas cell.
+      if(broad<.5&&depth<360.){
+        float arm=vPair.w,seed_=dot(vColour,vec3(53.,71.,19.));
+        float bend=sin(height*31.+seed_+arm*2.6);
+        float sweep=sin(height*17.+seed_*.41+arm*3.1);
+        vec2 drift=vec2(arm*.067*bend/${KINDS}.,.0058*sweep*abs(arm));
+        drift*=(1.-smoothstep(.76,.985,abs(arm)))*smoothstep(.01,.08,min(height,1.-height))*(1.-smoothstep(220.,360.,depth));
+        ua+=drift;ub+=drift;
+      }
       float f=vPair.z;vec3 colour=vec3(0.);vec2 weights=vec2(0.);
       if(f<.99){vec4 q=textureGrad(forest,ua,dx*.7,dy*.7);weights.x=q.a*(1.-f);colour+=q.rgb*weights.x;}
       if(f>.01){vec4 q=textureGrad(forest,ub,dx*.7,dy*.7);weights.y=q.a*f;colour+=q.rgb*weights.y;}
@@ -74,7 +86,7 @@ const frag=`
       vec2 px=vUV*vec2(${KINDS*256}.,512.);float level=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px)))));
       float a=alpha*(1.+.13*level)*lod;
       float solid=sat((a-.36)/max(fwidth(a),.16)+.5);
-      if(a<.14||solid<.03)discard;
+      if(a<.14||solid<max(.03,coverageCut))discard;
       // Only a visible needle has a normal. During a turn an empty part
       // of the second view must not change the light on the first one.
       vec3 m=vec3(0.);
@@ -109,7 +121,7 @@ const frag=`
       base*=mix(vec3(.78,.848,.97),vec3(1.1,1.074,.985),tips);
       base*=mix(.78,1.09,gaps);
       float nl=dot(n,sun),front=sat(nl*.82+.18),through=sat(-nl*.8+.28)*(broad>.5?.7:.25)*(.7+.9*pow(max(0.,-dot(to,sun)),3.));
-      vec3 col=base*sumLight(skyTone(n.y)*field.b*pow(open*mix(.5,1.,foot),.5),sunTone()*vis*sqrt(vec3(front)+vec3(1.02,1.06,.42)*through));
+      vec3 col=base*sumLight(skyTone(n.y)*field.b*pow(open*mix(.5,1.,foot),.5),sunTone()*vis*sqrt(vec3(front)+foliage(to,through,1.-open)));
       gl_FragColor=vec4(fogged(col,vP,length(cameraPosition-vP)),solid);
     #endif
   }`
@@ -173,7 +185,10 @@ export function growForest(stage,data){
    item.shelter.push(shelter[j],shelter[j+1],shelter[j+2],shelter[j+3])
    item.o.push(x,y,z,h)
    // A tree in a field shows its trunk: taller than wide.
-   const width=broad&&k!==BROAD+3?Math.min(w*1.12,h*.41):w*(broad?1.12:1.02),az=rng()*Math.PI*2,tilt=(rng()-.5)*.052
+   const exposure=Math.max(0,Math.min(1,(y-1550)/410))
+   const form=1+(broad?.082:.15)*Math.sin(x*12.3+z*2.7)-(broad?0:.125*exposure)
+   const width=form*(broad&&k!==BROAD+3?Math.min(w*1.12,h*.41):w*(broad?1.12:1.02))
+   const az=rng()*Math.PI*2,tilt=(rng()-.5)*(.052+.042*exposure)
    const root=Math.min(2.3,.118+grade*.39+dist*.0017)
    item.f.push(width,k,az,tilt)
    item.m.push(rng(),dist<105?root:-root)
@@ -191,6 +206,9 @@ export function growForest(stage,data){
       const m=new T.Mesh(g,farMat)
       m.renderOrder=4
       stage.scene.add(m)
+      // Bounds include the full crown and wind excursion. The depth
+      // renderer can reject a stand behind a ridge in one query.
+      stage.visibility?.add(m,cell.box.expandByScalar(32))
       stage.chunk(m,cell.sphere.center,cell.sphere.radius,1310)
     }
     if(near){

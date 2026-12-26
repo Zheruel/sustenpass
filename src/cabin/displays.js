@@ -186,7 +186,7 @@ function meters(c,w,h){
    }
  }
 }
-const starts={morning:9*60+17,mist:7*60+13,rain:16*60+42,golden:19*60+38,dusk:20*60+57}
+const starts={morning:9*60+17,mist:7*60+13,golden:19*60+38}
 function timeLabel(seconds){
  const m=Math.floor(seconds/60)
  return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')
@@ -266,7 +266,7 @@ function display(parent,tex,geo,at,stage){
          col*=1.-dark*.56;
        }
        float gate=smoothstep(.15,.87,coord.y);
-       gl_FragColor=vec4(col*(1.019-.074*shade)+vec3(.012,.017,.024)*gate*(1.-shade),1.);
+       gl_FragColor=vec4(col*(1.019-.074*shade)+vec3(.012,.017,.024)*gate*(1.-shade),-2.);
     }`
  })
  tex.colorSpace=T.NoColorSpace;tex.anisotropy=4

@@ -339,7 +339,7 @@ void main(){
     float seep=nz(st*vec2(1.59,.281))*.71+.29*macro.y;
     float tide=1.-smoothstep(.016,.54,st.y+.23*(macro.x-.5)+.22*(grit-.469));
     float run=smoothstep(.53,.87,seep+.149*(rough-.33)+.11*(grit-.43));
-    float damp=.47*tide+.63*run+.58*rain*(1.-shade);
+    float damp=.47*tide+.63*run;
     float moss=smoothstep(.651,.941,.57*seep+.35*tide+.27*macro.x+.183*(grit-.42));
     if(joint||transition>=1.){
       // A recessed, trowelled bed runs continuously behind the stone.
@@ -380,7 +380,7 @@ void main(){
     base*=.86+.234*macro.x+.127*(macro.y-.42);
     base=mix(base,base*vec3(.772,.841,.538),moss*.71);
     base*=1.-min(.47,damp*.394);
-    soak=clamp(rain*(.49+.42*seep)+run*.28,0.,1.);
+    soak=clamp(run*.28,0.,1.);
     float vis=shadeAt(vP,n);
     vec3 col=lit(base,normal,vis,ao);
     if(soak>.02&&d<80.){

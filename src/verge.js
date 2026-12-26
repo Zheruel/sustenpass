@@ -131,7 +131,7 @@ const herbFragment=grainy+`
    #endif
    float cutoff=mix(.244,.085,smoothstep(3.,33.,fade.y));
    float visibility=smoothstep(cutoff*.42,cutoff*1.72,leaf.a*fade.x);
-   if(visibility<.025)discard;
+   if(visibility<max(.025,coverageCut))discard;
    float light=dapple(vP,shadeAt(vP,vec3(0.,1.,0.)));
    vec3 tint=mix(skyLight(vec3(.45,.563,.68)),sunLight(vec3(1.055,.938,.91)),light);
    float glow=pow(max(0.,dot(normalize(vP-cameraPosition),sun)),3.6);
@@ -198,7 +198,54 @@ function openingGrass(stage,material,base){
  mesh.renderOrder=6
  cluster(stage,mesh,new Uint16Array(pts),x0,y0,z0,85)
 }
+// A small cupped flower on a tapered stem. The survey point supplies
+// species and height. Distant colour remains in the meadow strips.
+function alpineFlowers(stage){
+ const b=new Batch()
+ b.tri([-.009,-.04,0],[.009,-.04,0],[0,.27,0],[0,0,0])
+ b.tri([0,-.04,-.009],[0,-.04,.009],[0,.27,0],[0,0,0])
+ const rim=(a,r,h)=>[Math.cos(a)*r,h,Math.sin(a)*r]
+ for(let j=0;j<6;j++){
+  const a=j*Math.PI/3
+  b.quad(rim(a-.5,.007,.27),rim(a-.385,.033,.284),rim(a+.385,.033,.284),rim(a+.5,.007,.27),[1,0,0])
+  b.tri(rim(a-.53,.008,.27),rim(a+.53,.008,.27),[0,.275,0],[2,0,0])
+ }
+ const base=b.geom()
+ const mat=new T.ShaderMaterial({uniforms:stage.u,side:T.DoubleSide,vertexShader:`
+  attribute vec4 location;
+  attribute vec3 color;
+  uniform float t;
+  varying vec3 petal,point;
+  void main(){
+   vec3 root=modelMatrix[3].xyz+location.xyz/256.;
+   float k=mod(floor(location.w/256.),3.);
+   float scale=(.65+mod(location.w,256.)*.004)*(1.-smoothstep(17.,31.,length(cameraPosition-root)));
+   vec3 p=position;
+   if(k<.5){p.y+=max(0.,p.y-.27)*1.3;p.xz*=.73;}
+   p.x+=p.y*p.y*sin(t*2.1+dot(root.xz,vec2(.65,.39)))*.29;
+   point=root+p*scale;
+   vec3 c=k<.5?vec3(.11,.18,.74):k<1.5?vec3(.92,.87,.79):vec3(.71,.102,.189);
+   petal=color.x<.5?vec3(.094,.16,.024):color.x>1.5?vec3(.94,.48,.034):c;
+   gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+  }`,fragmentShader:common+`
+   varying vec3 petal,point;
+   void main(){
+    vec3 n=vec3(0.,1.,0.);
+    gl_FragColor=vec4(fogged(lit(petal,n,shadeAt(point,n),.82),point,length(cameraPosition-point)),1.);
+   }`})
+ return (points,x,y,z)=>{
+  const flowers=[]
+  for(let i=0;i<points.length;i+=4)if(points[i+3]>>8>8)flowers.push(points[i],points[i+1],points[i+2],points[i+3])
+  if(!flowers.length)return
+  const g=copyGeometry(base)
+  g.setAttribute('color',base.attributes.color)
+  const m=new T.Mesh(g,mat)
+  m.renderOrder=6;m.userData.meadow=true
+  cluster(stage,m,new Uint16Array(flowers),x,y,z,31,.6)
+ }
+}
 export function groundCover(stage,data){
+ const flowers=alpineFlowers(stage)
  deadfall(stage,data.deadfall)
  const pads=[]
  for(const [kind,s,l,x,h,z,yaw] of data.yards[1]){
@@ -214,7 +261,8 @@ export function groundCover(stage,data){
   const base=patch(bush?3:2)
   if(grass)openingGrass(stage,mat,base)
   groups(bush?data.brush:grass?data.sward:data.flowers,(points,x,y,z)=>{
-    // Only the ferns. Grass and flowers grow in world/meadow.js.
+    if(kind==='herb')flowers(points,x,y,z)
+    // Keep ferns for the larger crossed patches.
     if(!bush){let n=0;for(let i=0;i<points.length;i+=4){
      if(points[i+3]>>8!==8)continue
      if(i!==n)points.copyWithin(n,i,i+4);n+=4}points=points.subarray(0,n);if(!n)return}
@@ -263,6 +311,23 @@ function deadfall(stage,buffer){
   else {a.y+=.53*r;b.y+=.39*r}
   const axis=b.clone().sub(a).normalize()
   const x=vec().crossVectors(axis,vec(.15,.359,.87)).normalize(),z=vec().crossVectors(axis,x)
+  // Broken branch stubs protrude from the decaying trunk.
+  if(!stump&&r>.055){
+   for(let j=0;j<3;j++){
+    const angle=j*2.39+a.x
+    const branch=x.clone().multiplyScalar(Math.cos(angle)).addScaledVector(z,Math.sin(angle))
+    if(branch.y<-.18)continue
+    const start=a.clone().lerp(b,.2+j*.29)
+    const tip=start.clone().addScaledVector(branch,r*(2.2+j)).addScaledVector(axis,r*.8)
+    const across=vec().crossVectors(branch,axis)
+    for(let k=0;k<=5;k++){
+     const n=axis.clone().multiplyScalar(Math.cos(k*1.257)).addScaledVector(across,Math.sin(k*1.257))
+     const p=group.vertex(start.clone().addScaledVector(n,r*.33).toArray(),n.toArray(),k/5,0,[0,0,0])
+     group.vertex(tip.clone().addScaledVector(n,r*.14).toArray(),n.toArray(),k/5,.62,[0,0,0])
+     if(k)group.join(p-2)
+    }
+   }
+  }
   const n=9
   for(let k=0;k<=n;k++){
    const angle=6.283185*k/n,c=Math.cos(angle),s=Math.sin(angle)

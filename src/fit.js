@@ -27,11 +27,30 @@ export class Fit{
     const f=Math.min(1,k,top)
     return [Math.max(2,Math.round(w*f)),Math.max(2,Math.round(h*f))]
   }
+  // Temporal reconstruction runs on the display grid. Stop adding
+  // postprocessing pixels on economy tiers or when there is no HDR history.
+  scale(i=this.i){
+    if(!this.stage.optics?.hdr||STEPS[i][1]||this.upscale===2)return 1
+    const large=this.native>3.1e6
+    const limit=this.upscale===1?(large?5/3:1.5):(large?1.5:1.25)
+    return Math.min(limit,Math.sqrt(this.native/this.pixels(i)))
+  }
+  output(){
+    const [w,h]=this.size(),[nw,nh]=this.size(0)
+    const scale=this.ready?this.scale():1
+    if(scale>1&&w*scale>=nw-1&&h*scale>=nh-1)return [nw,nh]
+    return [Math.min(nw,Math.round(w*scale)),Math.min(nh,Math.round(h*scale))]
+  }
   /** The first step that is worth having: larger ones only repeat native. */
   get top(){let i=0;while(i<STEPS.length-1&&!STEPS[i+1][1]&&this.pixels(i+1)>=this.native)i++;return i}
   get period(){return 1000*this.every/this.rate}
   /** Milliseconds in the heaviest place. */
-  cost(i){const {a,b}=this.model;return HARD*(a+b*this.pixels(i)/1e6*(STEPS[i][1]?.75:1))}
+  cost(i){
+    const {a,b}=this.model
+    // Scene, AO and fog use input pixels. Resolve and film use output pixels.
+    const mp=this.pixels(i)/1e6*(.72+.28*this.scale(i)**2)
+    return HARD*(a+b*mp*(STEPS[i][1]?.75:1))
+  }
   /** The finest step that should take no more than this part of a frame. */
   best(share,period=this.period){
     let i=this.top;while(i<STEPS.length-1&&this.cost(i)>share*period)i++
@@ -114,15 +133,18 @@ export class Fit{
     if(photo||this.hold||gap>1500||document.hidden){this.reset();return}
     if(this.now-this.changed<700)return
     this.gaps.push(gap);this.busy.push(busy)
-    if(this.gaps.length<WINDOW&&!(this.gaps.length>=24&&this.gaps.reduce((a,b)=>a+b,0)>1400))return
+    // A sustained run of missed refreshes needs relief well before a full
+    // window. Ignore isolated jumps from asset loads or camera cuts.
+    const urgent=this.gaps.length===12&&this.gaps.filter(x=>x>this.period*1.5).length>=4
+    if(!urgent&&this.gaps.length<WINDOW&&!(this.gaps.length>=24&&this.gaps.reduce((a,b)=>a+b,0)>1400))return
     const p=this.period,late=this.gaps.filter(x=>x>p*1.5).length/this.gaps.length,kept=sorted(this.gaps).slice(0,Math.ceil(this.gaps.length*.9)),mean=kept.reduce((a,b)=>a+b,0)/kept.length // without the hitches
     // Some browsers let work pile up and then stand still for half a second.
     // One such stop is a hitch, windows full of them are too much work.
     const pace=this.gaps.reduce((a,b)=>a+b,0)/this.gaps.length/p,heavy=pace>1.15?this.stalls=(this.stalls||0)+1:this.stalls=0
     this.late=late;this.mean=Math.max(mean,heavy>1?pace*p:0);this.page=sorted(this.busy)[this.busy.length>>1];this.gaps.length=this.busy.length=0
-    if((late>.08||heavy>1)&&this.now>this.rest){
+    if((late>.05||heavy>1)&&this.now>this.rest){
       this.clean=0;this.bad++
-      if(late>.25||this.bad>1||heavy>1)this.down(Math.max(mean/p,heavy>1?pace:1),late>.25||this.bad>3||heavy>2)
+      if(late>.25||this.bad>1||heavy>1)this.down(Math.max(mean/p,heavy>1?pace:1),late>.16||this.bad>2||heavy>2)
     }else if(late<.03&&!heavy){
       // It passed before there was a polite moment to go softer.
       if(this.want>this.i&&!this.urgent){this.failed.delete(this.i);this.want=null}
@@ -131,7 +153,9 @@ export class Fit{
       // start says otherwise, the measurement caught a busy moment.
       const k=this.model&&.85*p/this.cost(this.i);if(k<1){this.model.a*=k;this.model.b*=k}
       this.up()}
-    this.linger(late)
+    // When a resolution cut did not help, keep the full picture until
+    // the cooldown expires. A second controller must not repeat the cut.
+    if(this.now>=this.rest)this.linger(late)
   }
   /** A step that is a little late all the time never trips the rule above, yet
    * the eye sees it. Seven windows are remembered; two finer steps down at
@@ -154,6 +178,10 @@ export class Fit{
     if(this.fall&&this.i<STEPS.length-1&&this.pixels(this.i)<.7*this.pixels(this.fall.from)&&this.mean>this.fall.mean*.95){
       this.want=this.fall.from;this.urgent=true;this.vain=(this.vain||0)+1;this.rest=this.now+Math.min(600e3,20e3*3**(this.vain-1));this.fall=null;this.failed.clear();return
     }
+    if(this.sector&&this.bad>=2){
+      this.slow||=new Map()
+      this.slow.set(this.sector,Math.max(this.i,this.slow.get(this.sector)??0))
+    }
     this.fall||={from:this.i,mean:this.mean}
     const n=this.failed.get(this.i)?.n||0;this.failed.set(this.i,{n:n+1,until:this.now+Math.min(600e3,15e3*2.5**n)})
     // A fast screen that asks too much gets an even half before a soft picture.
@@ -170,10 +198,18 @@ export class Fit{
     if(this.good>this.i&&this.fall.from===this.i){this.want=this.good;this.good=0;this.urgent=now;return}
     const target=this.pixels(this.i)/Math.min(3,Math.max(1.12,over));let i=Math.max(this.i,this.top)+1
     while(i<STEPS.length-1&&this.pixels(i)>target)i++
+    // A one-off upload or camera cut must not jump past several good
+    // output sizes. Require another sustained slow window before economy.
+    if(this.stage.optics?.hdr&&this.native>=2073600&&this.i<10&&this.bad<3)i=Math.min(i,this.i+2,10)
     this.want=i;this.urgent=now
   }
   up(){
-    if(this.clean<4000||this.want!==null)return
+    if(this.now<this.rest||this.approach||this.clean<4000||this.want!==null)return
+    // Once reconstruction already fills the display, spend longer proving
+    // headroom before allocating a larger scene buffer, especially in the
+    // cockpit where the rear mirror competes for the same frame.
+    if(this.scale()>1&&this.pixels(this.i)*this.scale()**2>=this.native-1&&
+       this.clean<(this.stage.view===2?12000:8000))return
     this.fall=null
     let i=this.model?Math.min(this.i,this.best(.96)):this.i
     // The measurement at the start may have caught a busy moment. A step that
@@ -184,6 +220,26 @@ export class Fit{
     for(let k=this.i-1;k>=i;k--)if((this.failed.get(k)?.until||0)>this.now){i=k+1;break}
     if(i<this.i){this.good=this.i;this.want=i;this.urgent=false;this.asked=this.now}
   }
+  // The route profile peaks at the village, wooded hairpins and lower
+  // galleries. Allow 2.5 seconds to change one step before entering them.
+  // Learn extra slow sectors per direction from sustained misses this run.
+  predict(c){
+    this.approach=false;this.sector=0
+    if(!this.ready||this.hold||!this.model||Math.abs(c.u)<8)return
+    const dir=c.direction*Math.sign(c.u),ahead=c.s+dir*Math.min(160,Math.abs(c.u)*2.5)
+    const sector=s=>dir*(1+Math.floor(s/200))
+    const heavy=s=>s<1700||s>=3100&&s<3770||s>=4850&&s<5540||s>=7820&&s<8340||
+      this.i<=(this.slow?.get(sector(s))??-1)
+    this.sector=sector(c.s)
+    if(!heavy(ahead)||this.cost(this.i)<.8*this.period)return
+    // A conservative startup measurement must not lock a long section
+    // of the route to a low resolution after sustained clean driving.
+    this.approach=!heavy(c.s)||this.clean<9000
+    if(this.approach&&this.want!==null&&this.want<this.i&&!this.urgent)this.want=null
+    if(heavy(c.s)||this.want!==null||this.now<Math.max(this.changed+4000,this.rest)||
+       this.i>=10||this.cost(this.i+1)>.96*this.cost(this.i))return
+    this.want=this.i+1;this.urgent=true;this.clean=0
+  }
   /** Before drawing. calm: a cut, a stop, a tunnel or a menu. */
   settle(calm){
     // Finer is hardly seen to come, so it does not wait long for such a moment.
@@ -192,7 +248,8 @@ export class Fit{
     if(i!==this.i)this.put(i)
   }
   put(i){
-    this.i=i;this.changed=this.now;this.urgent=false
+    // Good frames at a cheaper resolution do not count towards the next promotion.
+    this.clean=0;this.i=i;this.changed=this.now;this.urgent=false
     this.gaps.length=this.busy.length=0
     this.stage.resize();this.stage.economy(STEPS[i][1])
     this.log.push([Math.round(this.now/100)/10,this.stage.renderer.domElement.width+'×'+this.stage.renderer.domElement.height,STEPS[i][1]]);if(this.log.length>60)this.log.shift()

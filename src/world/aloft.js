@@ -34,7 +34,7 @@ const fragment=common+`
   else if(vKind<2.5)base=vec3(.12);
   else if(vKind<3.5)base=vA*(.7+.4*fb(vL.xy*9.));
   else base=vA.x>.5?mix(vec3(.13,.085,.05),vec3(.34,.24,.13),vUV.y):vec3(.035,.035,.045);
-  float vis=cloudShade(vP)*peakLight(vP.y),nl=dot(n,sun),back_=max(0.,-nl);
+  float vis=cloudShade(vP),nl=dot(n,sun),back_=max(0.,-nl);
   vec3 c=base*sumLight(skyTone(n.y),sunTone()*vis*(max(0.,nl)+through*back_));
   c+=base*vec3(1.5,.86,.42)*own;
   if(vKind<.5)c+=.05*sunTone()*vis*pow(max(0.,dot(reflect(-e,n),sun)),12.);
