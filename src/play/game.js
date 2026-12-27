@@ -1,4 +1,5 @@
-import {DT} from '../dynamics.js'
+import {Traces} from './traces.js'
+import {DT,RF,RR} from '../dynamics.js'
 import {STATIONS,SUMMIT,clamp,mix,smooth} from '../route.js'
 import {binary} from '../assets.js'
 import {store} from './store.js'
@@ -50,7 +51,8 @@ export class Game{
     Object.assign(this,{stage,road,c,pilot,car,audio,inputs,store});this.line=pace.line
     const curve=curvature(road,pace.line)
     this.plans={1:{speed:pace.speed[1],curve},[-1]:{speed:pace.speed[-1],curve}}
-    c.field=stage.world;c.folk=stage.world&&new Folk(stage.world,road)
+    c.field=stage.world;c.folk=stage.world&&new Folk(stage.world,road);if(c.folk)c.folk.walking=stage.crowd?.walking
+    if(stage.fauna)stage.fauna.call=(x,z,near)=>this.hearing.whistle(x,z,near)
     this.session=new Session(road,this.plans,store,(type,e)=>this.on(type,e))
     this.rhythm=new Rhythm({road,c,session:this.session,plans:this.plans,store,say:(type,e)=>this.on(type,e)})
     this.garage=new Garage()
@@ -58,15 +60,16 @@ export class Game{
     this.rig=new Rig(stage,road);this.hud=new Hud(road)
     this.guide=new Guide(stage,road,pace.line,this.plans)
     this.rumble=new Rumble();this.hearing=new Hearing(this);this.jingle=new Jingle(audio)
-    this.shown=Object.create(c);this.cabin=Object.create(this.shown);this.seen=this.shown
+    this.shown=Object.create(c);this.shown.axleMotion=new Float64Array(4)
+    this.cabin=Object.create(this.shown);this.seen=this.shown
     this.state='drive';this.mode=0;this.pilotOn=false;this.info=false
-    this.options={upscale:0,line:0,display:0,assist:1,manual:false,view:0,...store.get('options',{})}
-    stage.fit.upscale=this.options.upscale
+    this.options={line:0,display:0,assist:1,manual:false,view:0,...store.get('options',{})}
+    delete this.options.upscale;delete this.options.smooth
     // The car drives differently since version 3: everyone starts in Sport.
     if(this.options.car!==3)Object.assign(this.options,{car:3,assist:1})
     // What only the older versions knew.
     for(const k of ['auto','guide','ghost','score','jingle','life','real'])delete this.options[k]
-    c.assist=clamp(this.options.assist|0,0,2);c.auto=!this.options.manual;c.damage.on=clamp(this.options.damage??2,0,2);c.damage.clock=()=>this.session.now;this.tape.damage=c.damage;stage.wreck?.watch(c.edges);this.mode=clamp(this.options.view|0,0,2)
+    c.assist=clamp(this.options.assist|0,0,2);c.auto=!this.options.manual;c.damage.on=clamp(this.options.damage??2,0,2);c.damage.clock=()=>this.session.now;this.tape.damage=c.damage;stage.wreck?.watch(c.edges);this.traces=new Traces(this);this.mode=clamp(this.options.view|0,0,2)
     this.display();this.hearing.loud=[1,.35,0][this.options.sound|0]??1
     this.guideDir=0;this.advice=null;this.rest=0;this.controls=inputs.value
     this.hands=new Hands();this.wander=new Wander(this);this.arrival=new Arrival(this);this.quiet=0;this.opening=false;this.begun=0
@@ -109,9 +112,11 @@ export class Game{
   /** Put the car somewhere. Everything that remembers a path is told. */
   jump(s,dir=1,velocity=0,lateral=dir*1.48){
     this.arrival.leave();this.awake(true)
-    this.c.reset(s,dir,velocity,lateral);this.c.damage.clear();this.c.edges.mend()
+    this.c.reset(s,dir,velocity,lateral);this.c.damage.clear();if(this.lasting)this.c.edges.keep();else this.c.edges.mend()
     this.landed();this.session.moved(this.c);this.rhythm.fresh()
   }
+  /** One more run: old damage beside the road is repaired. */
+  lap(){if(this.lasting)this.c.edges.older()}
   landed(){
     this.heading=undefined;this.rew=null;this.redone=null;this.mapTill=performance.now()+5000
     this.rig.cut(this.c);this.tape.cut();this.hearing.hush();this.stage.u.exposure.value=1
@@ -154,7 +159,7 @@ export class Game{
   attempt(chapter,dir){
     const at=gate(chapter,dir),from=clamp(at-dir*135,4,this.road.end-4),v=this.plans[dir].speed
     let slow=60;for(let s=from;(at-s)*dir>0;s+=dir)slow=Math.min(slow,v[s|0])
-    this.jump(from,dir,Math.min(slow*1.04,v[from|0]*1.06),clamp(this.line[from|0],-1.4,1.4))
+    this.lap();this.jump(from,dir,Math.min(slow*1.04,v[from|0]*1.06),clamp(this.line[from|0],-1.4,1.4))
     this.veil();this.pilotOn=true;this.rolling=true;this.lastRun={chapter,dir}
     this.hud.say(chapter.name,2600)
   }
@@ -165,14 +170,14 @@ export class Game{
   }
   /** From one end of the road, standing. */
   fullRoad(dir=1){
-    this.pilotOn=false;this.jump(dir>0?STATIONS[0]:16490,dir);this.veil()
+    this.pilotOn=false;this.lap();this.jump(dir>0?STATIONS[0]:16490,dir);this.veil()
     this.hud.say(dir>0?'Gadmen to Sustenpass':'Sustenpass to Gadmen',3600)
   }
   /** As on the first day. The car stays where it is. */
   forget(){
     const {session:s,rhythm:r}=this
     Object.assign(s,{records:{},full:{},places:[],able:false,skill:0});for(const d of [1,-1])s.known[d].fill(0)
-    r.best={speed:0};this.garage.clear();this.wear();this.mood(this.garage.light,.8)
+    r.best={speed:0};this.traces.clear();this.garage.clear();this.wear();this.mood(this.garage.light,.8)
     this.guideDir=0;this.lessons.told={};this.basic=null;this.remember()
   }
   cycle(name,list){
@@ -270,7 +275,7 @@ export class Game{
   }
   resume(){
     const {rew:r,tape,c,past}=this;this.rew=null;document.body.classList.remove('winding')
-    tape.read(r.t,past);c.restore(past);c.damage.back(r.t);c.edges.back(r.t);tape.back(r.t);this.rhythm.back(r.t);this.rest=0;this.slow=.6;this.heading=undefined
+    tape.read(r.t,past);c.restore(past);c.damage.back(r.t);c.edges.back(r.t);tape.back(r.t);this.stage.fx.skids.back(r.t);this.rhythm.back(r.t);this.rest=0;this.slow=.6;this.heading=undefined
     this.redone=r.to&&this.redo||null
     // Still in trouble at the far end of the memory: a hand up.
     if(r.t<=r.from+.01&&Math.abs(c.u)<2&&(c.away||c.contact||past.contact||c.flipped)){c.reset(c.s,c.direction);c.damage.clear()}
@@ -433,6 +438,9 @@ export class Game{
     const vx=cs*c.u-sn*c.v,vz=sn*c.u+cs*c.v
     shown.x=c.x+vx*h;shown.z=c.z+vz*h;shown.y=c.y+c.vy*h
     shown.yaw=c.yaw+c.r*h;shown.time=c.time+h;shown.travel=c.travel+Math.abs(c.u)*h
+    // Between physics steps the tread and spokes must keep turning with
+    // the body, even when only one wheel locks or runs backwards.
+    for(let i=0;i<4;i++)shown.axleMotion[i]=c.axleMotion[i]+h*c.axleSpeeds[i]/(i<2?RF:RR)
     // The body rocks once as the engine catches.
     const since=(now-this.begun)/1000
     if(since<1.2)shown.roll=c.roll+.0085*Math.sin(since*31)*Math.exp(-since*5);else if(this.begun){this.begun=0;delete shown.roll}
@@ -449,6 +457,7 @@ export class Game{
     const hands=rew?this.past:cabin;if(!rew)cabin.steer=this.hands.to(c.steer,live?dt:0)
     stage.view=wander||this.inputs.rear?0:this.mode
     this.car.update(stage.view===2?hands:body,stage.view)
+    stage.fx.skids.now=this.session.now
     stage.render(body,step)
     this.hud.frame(this,now,dt)
     if(live)this.rumble.update(c,this.inputs.padActive?this.inputs.pad:null,now,true)

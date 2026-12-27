@@ -25,7 +25,7 @@ kbd{font:inherit;font-size:.86em;font-weight:500;border:1px solid #ffffff90;bord
 #dial .tick{stroke-width:1.2;stroke-opacity:.6}#dial .track{stroke-opacity:.28}#dial .red{stroke:var(--red)}
 #dial div{position:absolute;left:0;right:0;top:30%;text-align:center;line-height:1}
 #speed{display:block;font-size:3.9em;font-weight:500;letter-spacing:-.045em}
-#unit{display:block;font-size:.86em;opacity:.75;margin-top:.15em}
+#unit{display:block;font-size:.86em;opacity:.75;transition:opacity .12s;margin-top:.15em}
 #gear{position:absolute;left:0;right:0;bottom:.1em;text-align:center;font-size:1.75em;line-height:1;font-weight:500}
 #gear.hand{text-decoration:underline;text-decoration-thickness:.09em;text-underline-offset:.16em}
 /* The real instruments are in the picture. */

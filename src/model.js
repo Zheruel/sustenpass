@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {vec,face,add,mult} from './graphics.js'
 import {mix,clamp,smooth} from './route.js'
+import {cloth} from './coach/packed.js'
 
 // Parametric surfaces for the car. Dimensions use metres, +Z is the tail.
 export const PAINT=1, BLACK=2, RUBBER=3, METAL=4, GLASS=5, TAIL=6, LED=7, GRILL=8,
@@ -43,8 +44,9 @@ export class Kit {
     return this.p.length/3-1
   }
   quad(k,c,a,b,d,e){
+    const l=(p,q)=>cloth(k)?Math.min(127,Math.hypot(...add(p,q,-1))*.1):1,w=l(a,b),h=l(a,e)
     const n=face(a,b,e),i=this.vertex(a,n,c,k,0,0)
-    this.vertex(b,n,c,k,1,0);this.vertex(d,n,c,k,1,1);this.vertex(e,n,c,k,0,1)
+    this.vertex(b,n,c,k,w,0);this.vertex(d,n,c,k,w,h);this.vertex(e,n,c,k,0,h)
     this.index.push(i,i+1,i+2,i,i+2,i+3)
   }
   patch(k,c,U,V,func,uv=null){
@@ -57,6 +59,7 @@ export class Kit {
         this.index.push(z-U-2,z-U-1,z,z-U-2,z,z-1)
       }
     }
+    if(!uv&&cloth(k))this.lay(id,U,V)
     const p=this.p
     for(let j=0;j<=V;j++)for(let i=0;i<=U;i++){
       const z=3*(id+j*(U+1)+i)
@@ -85,6 +88,23 @@ export class Kit {
       this.n[z]=nx/len;this.n[z+1]=ny/len;this.n[z+2]=nz/len
     }
     return this
+  }
+  /** Lays cloth on the patch just made: uv in centimetres from its middle.
+   * The cabin is modelled in millimetres. */
+  lay(id,U,V){
+    const {p,uv}=this,W=U+1,a=U>>1,b=V>>1,gap=(i,j)=>Math.hypot(p[3*i]-p[3*j],p[3*i+1]-p[3*j+1],p[3*i+2]-p[3*j+2])*.1
+    // Every piece is cut from another place of the hide.
+    const x0=id*.618%1*40-20,y0=id*.414%1*40-20
+    // Rows of different length shear against each other. Round a closed ring
+    // that adds up to long streaks, so there all rows share one width.
+    const far=j=>{let x=0;for(let i=1;i<=U;i++)x+=gap(id+j*W+i,id+j*W+i-1);return x},rows=[];for(let j=0;j<=V;j++)rows.push(far(j))
+    const long=Math.max(...rows),ring=gap(id+b*W,id+b*W+U)<.02*long&&Math.min(...rows)>.6*long
+    const mean=i=>{let x=0;for(let j=0;j<=V;j++)x+=gap(id+j*W+i,id+j*W+i-1);return x/(V+1)},shared=ring?Array.from({length:U+1},(_,i)=>i?mean(i):0):null
+    let y=0;const rise=[0];for(let j=1;j<=V;j++)rise.push(y+=gap(id+j*W+a,id+(j-1)*W+a))
+    for(let j=0;j<=V;j++)for(const s of [1,-1])for(let i=a,x=0;i>=0&&i<=U;i+=s){
+      const z=id+j*W+i;if(i!==a)x+=s*(shared?shared[s>0?i:i+1]:gap(z,z-s))
+      uv[2*z]=clamp(x0+x,-127,127);uv[2*z+1]=clamp(y0+rise[j]-rise[b],-127,127)
+    }
   }
   solid(k,col,center,size,rot=[0,0,0],round=.0,segments=3){
     const mat=new T.Matrix4().makeRotationFromEuler(new T.Euler(...rot))

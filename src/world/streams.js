@@ -4,6 +4,7 @@ import {rand,shader} from '../graphics.js'
 // u is across the channel, v follows the current. Flow, aeration, depth
 // and elevation are the result of the same solve (tools/channels.mjs).
 const vertex=`
+ uniform vec3 lodShift;
  uniform float t;
  attribute vec3 color;
  attribute vec4 section;
@@ -13,7 +14,7 @@ const vertex=`
  void main(){
    vP=position;vC=color;vUV=uv;vN=normal;vSection=section;
    float crest=sin(uv.y*13.4+uv.x*6.32-t*14.71)+.64*sin(uv.y*8.15-uv.x*9.38-t*8.03);
-   vP.y+=crest*(.006+.017*color.z)*smoothstep(.0,.089,section.x)*(1.-smoothstep(27.,67.,distance(position,cameraPosition)));
+   vP.y+=crest*(.006+.017*color.z)*smoothstep(.0,.089,section.x)*(1.-smoothstep(27.,67.,distance(position,(cameraPosition+lodShift))));
    gl_Position=projectionMatrix*(viewMatrix*vec4(vP,1.));
  }`
 const fragment=`

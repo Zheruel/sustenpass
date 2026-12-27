@@ -30,7 +30,7 @@ const soffit=`
  void main(){
    vec3 n=normalize(vN);
    if(dot(cameraPosition-vP,n)<0.)n=-n;
-   float d=distance(vP,cameraPosition);
+   float away=distance(vP,cameraPosition),d=distance(vP,cameraPosition+lodShift);
    vec2 arc=vUV*vec2(2.63,2.24);
    float stone=texture2D(rock,arc*.81).g;
    float speck=texture2D(concrete,arc*.513).g;
@@ -51,7 +51,7 @@ const soffit=`
    float visible=shadeAt(vP,n);
    vec3 ambient=skyTint*vec3(.48,.518,.532)+.15*sunTint;
    vec3 finish=base*vC*(ambient+sunTone()*visible*sqrt(max(0.,dot(b,sun))));
-   gl_FragColor=vec4(fogged(finish,vP,d),1.);
+   gl_FragColor=vec4(fogged(finish,vP,away),1.);
  }`
 
 const ashlar=[.872,.883,.856],rim=[1.06,1.063,1.053],concrete=[1.01,1.02,1.04]

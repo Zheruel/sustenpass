@@ -1,4 +1,4 @@
-import {pos,box,mult} from './graphics.js'
+import {pos,box,obox,mult} from './graphics.js'
 import {bridgePipes,hash,run,boundary} from './margin.js'
 
 const steel=[.761,.775,.784],zinc=[.81,.819,.826],iron=[.565,.586,.608]
@@ -22,10 +22,10 @@ function bridge(batch,start,n,closed=true){
 function stud(batch,p,x,y,z,side,r=.018,hex=false){
  const path=hex?nut:bolt,start=batch.p.length/3
  for(const [w,d,c] of [[1.09,0,seat],[.94,.165,iron]])for(const [a,b] of path){
-    batch.vertex(pos(p,x-side*r*d,y+a*r*w,z+b*r*w),normal(p,-side,.86*a,.86*b),0,0,c)
+    batch.vertex(pos(p,x-side*r*d,y+a*r*w,z+b*r*w),normal(p,-side,.86*a,.86*b),6,0,c)
  }
  bridge(batch,start,path.length)
- const head=batch.vertex(pos(p,x-side*r*.59,y,z),normal(p,-side,0),0,0,zinc)
+ const head=batch.vertex(pos(p,x-side*r*.59,y,z),normal(p,-side,0),6,0,zinc)
  for(let i=0;i<path.length;i++)batch.indices.push(head,start+path.length+i,start+path.length+(i+1)%path.length)
 }
 
@@ -68,17 +68,41 @@ const folds=[
  return {x,y,ao,l:lo-hi,h:b-a}
 })
 
+// A box whose uv carries the height over the road, for rust and spray at the
+// foot. It may lean: [sideways,along] metres for each metre of height.
+function steelPost(batch,p,l,y,f,w,h,length,col,lean=[0,0]){
+ const r=[-p.sn*w/2,p.bank*w/2,p.c*w/2],along=[p.c*length/2,p.grade*length/2,p.sn*length/2]
+ const up=[(-p.sn*lean[0]+p.c*lean[1])*h/2,h/2,(p.c*lean[0]+p.sn*lean[1])*h/2]
+ const from=batch.uv.length
+ obox(batch,pos(p,l+lean[0]*Math.max(0,y),y,f+lean[1]*Math.max(0,y)),r,up,along,col,true)
+ for(let i=from;i<batch.uv.length;i+=2){
+   // The fifth face is the top: all of it is high.
+   const u=batch.uv[i],v=i>=from+32?1:batch.uv[i+1]
+   batch.uv[i]=3.5+u*.5;batch.uv[i+1]=y+(v-.5)*h
+ }
+}
+// Where a plough blade or a bumper has caught the rail: 0 to 1.
+function struck(s,side){
+ const k=Math.floor(s/29)
+ if(hash(k*7.31+side*3.7)>.5)return 0
+ const reach=Math.abs(s-(k*29+4+Math.floor(hash(k*1.93+side*5)*21)))
+ return reach>2?0:(.5+.5*Math.cos(Math.PI*reach/2.6))*(.35+.65*hash(k*3.11+side*11))
+}
+
 export function barrier(bs,p,q,road,side){
  const s=p.s,a=run(road,s,side,1,4),b=boundary(road,q.s,side)===1?run(road,q.s,side,1,4):0
  const joint=s%4===0&&a===1
  const batch=bs[6],detail=bs[12]
  const colour=mult(steel,.91+.119*hash(Math.floor(s/4)+side*19))
  function press(r,amount,extra=0,under=false){
-   const start=batch.p.length/3
+   const start=batch.p.length/3,dent=struck(r.s,side)
    for(const {x,y,ao,l,h} of folds){
-     const u=side*(r.width+.47+x+.303*(1-amount)-extra)
+     // A blow creases the ribs unevenly and rubs the zinc brown.
+     const bent=dent*(.055+.27*(y-.6))*(1+.18*Math.sin(y*47+r.s))
+     const u=side*(r.width+.47+x+.303*(1-amount)-extra+bent)
      const n=normal(r,side*l-r.bank*h,h,-r.grade*h)
-     batch.vertex(pos(r,u,y-.882*(1-amount)),n,8+r.s,y,mult(colour,under?.32:ao))
+     const c=mult(colour,under?.32:ao)
+     batch.vertex(pos(r,u,y-.882*(1-amount)-.028*dent),n,8+r.s,y,[c[0]*(1+.13*dent),c[1],c[2]*(1-.13*dent)])
    }
    return start
  }
@@ -95,10 +119,15 @@ export function barrier(bs,p,q,road,side){
  press(q,b)
  bridge(batch,start,folds.length,false)
  if(a<.41||s%2)return
- const x=(p.width+.583+.303*(1-a))*side,h=.71-.882*(1-a)
+ const dent=struck(s,side),h=.71-.882*(1-a)
+ // No post stands quite plumb, and a struck one is pushed back.
+ const lean=[side*(dent*.09+(hash(s*5.13+side)-.4)*.035),(hash(s*2.77-side)-.5)*(.03+.12*dent)]
+ const foot=(p.width+.583+.303*(1-a))*side,x=foot+lean[0]*(h-.118)
+ const tint=[1+.11*dent,1,1-.11*dent]
+ const shade=c=>[c[0]*tint[0],c[1],c[2]*tint[2]]
  // I-section post with a folded stand-off seated behind the trough.
- box(batch,p,x,h*.5-.135,0,.12,h+.27,.018,iron)
- for(const d of [-.055,.055])box(batch,p,x,h*.5-.135,d,.126,h+.27,.011,steel)
+ steelPost(batch,p,foot,h*.5-.135,0,.12,h+.27,.018,shade(iron),lean)
+ for(const d of [-.055,.055])steelPost(batch,p,foot,h*.5-.135,d,.126,h+.27,.011,shade(steel),lean)
  box(batch,p,x-side*.083,h-.118,0,.064,.175,.1,iron)
  box(detail,p,x-side*.102,h-.118,0,.014,.042,.127,steel)
  stud(detail,p,x-side*.118,h-.118,0,side,.015,true)
@@ -226,7 +255,7 @@ export const galvanized=`
         float low=1.-smoothstep(.466,.73,st.y);
         float joint=1.-smoothstep(.01,.14,abs(splice));
         float splash=low*smoothstep(.19,.85,stain+.32*(patina-.5));
-        wear=(splash*.24+joint*.37+.15*flow+.13*patina)*near;
+        wear=(splash*.24+joint*(.14+.24*patina)+.15*flow+.13*patina)*near;
         // A faint halo around each fastening, with an oxide trail below.
         vec2 head=vec2(min(abs(splice-.045),abs(splice-.147)),min(abs(st.y-.508),abs(st.y-.681)));
         float seat=1.-smoothstep(.016,.039+width,length(head));
@@ -236,7 +265,7 @@ export const galvanized=`
       }else if(pipe){
         float strap=1.-smoothstep(.022,.106,abs(mod(st.x-6.5,3.)-1.5));
         shadow-=strap*near*.42;
-        wear=near*(.12+strap*.75);
+        wear=near*(.12+strap*.47);
       }
     }
     vec3 r=reflect(-e,normal);
@@ -253,7 +282,57 @@ export const galvanized=`
     col=mix(scatter,horizon*alloy*(.68+.46*vis),reflectivity);
     col+=sunTone()*vis*(.227*pow(sat(dot(r,sun)),23.)+.318*pow(sat(dot(r,sun)),181.));
     col+=skyLight(vec3(.064,.07,.077))*grazing*(.5+.5*vis);
-    col*=shadow*(1.-.112*wear);
+    float salt=smoothstep(.29,.82,nz(vP.xz*.19+.08*flow));
+    float oxide=smoothstep(.48,.9,wear+.19*flow+.19*grit)*(.12+.46*salt);
+    col*=mix(vec3(1.),vec3(.894,.738,.592),oxide*near);
+    // Fine scrapes across the ribs run along the rolled steel.
+    float scrape=smoothstep(.79,.96,streak+.13*patina)*near;
+    col+=sunTone()*vis*scrape*(.04+.17*grazing);
+    col*=shadow*(1.-.15*wear);
+    // What a dozen winters of salt, ploughs and wheels leave on the zinc.
+    float keep=1.-smoothstep(70.,170.,d);
+    if(keep>0.){
+      bool post=vUV.x>2.5&&vUV.x<5.5,bolt=vUV.x>5.5&&vUV.x<7.;
+      vec2 at=sheet||pipe?st:vec2(vP.x+vP.z,vP.y);
+      vec4 g=grime(vec2(at.x,-at.y)*.83),fine=grime(vec2(at.x,-at.y)*3.1+.37);
+      float where=nz(at*vec2(.31,1.7)+31.);
+      // The vertex colour turns warm where something struck.
+      float hit=smoothstep(.015,.17,base.r-base.b);
+      float turned=0.,spray=0.;
+      if(sheet){
+        float splice=mod(st.x+2.205,4.)-2.;
+        // Weeping under the splice bolts, and along the lap of the sheets.
+        float side_=min(abs(splice-.045),abs(splice-.147))+.014*(fine.r-.5);
+        float fall=(st.y<.595?.508:.681)-st.y;
+        float weep=(1.-smoothstep(.006,.016+.11*sat(fall),side_))*smoothstep(-.022,.004,fall)*(1.-smoothstep(.03,.17+.1*where,fall));
+        float lap=1.-smoothstep(.0,.012+.05*g.g,abs(splice+.006));
+        turned=max(weep*smoothstep(.12,.6,fine.r+.6*(where-.5))*.85,lap*smoothstep(.42,.8,g.r));
+        // Stone chips, and the lower lip where salt water hangs.
+        turned=max(turned,smoothstep(.95,1.02,fine.r*.65+g.r*.35+.3*(where-.6))*.8);
+        turned=max(turned,(1.-smoothstep(.0,.03,st.y-.44))*smoothstep(.62,.9,g.r+.3*(where-.5))*.8);
+        spray=1.-smoothstep(.46,.68,st.y+.16*(where-.5));
+      }else if(post){
+        float foot=1.-smoothstep(.0,.2,vUV.y+.16*(fine.r-.5));
+        turned=max(smoothstep(.95-.5*foot,1.13-.42*foot,fine.r*.65+g.r*.35),smoothstep(.2,.7,g.g)*smoothstep(.55,.75,where)*.45);
+        spray=1.-smoothstep(.04,.55,vUV.y+.2*(where-.5));
+      }else if(bolt){
+        turned=smoothstep(.2,.7,fine.r);
+      }else if(pipe){
+        float strap=1.-smoothstep(.02,.16,abs(mod(st.x-6.5,3.)-1.5));
+        turned=smoothstep(.9-.45*strap,1.02-.3*strap,fine.r*.7+where*.3);
+        spray=(1.-smoothstep(.4,.6,st.y))*.6;
+      }else{
+        turned=smoothstep(.9,1.,fine.r*.7+g.r*.3)*.7;
+      }
+      turned=max(turned,hit*smoothstep(.3,.75,fine.r*.6+g.r*.4));
+      vec3 dirt=lit(SPRAY*(.75+.55*fine.a),normal,vis,.92);
+      col=mix(col,dirt,spray*keep*(.3+.6*smoothstep(.45,.92,fine.a)));
+      vec3 oxidised=lit(rustTone(fine.a*.5+fine.r*.5)*(.8+.4*g.r),normal,vis,.92);
+      col=mix(col,oxidised,sat(turned)*keep*.82);
+      // Scraped through to bright metal and gouged dark.
+      float gouge=hit*smoothstep(.3,.75,nz(vec2(at.x*1.4,at.y*96.)));
+      col=mix(col,col*.45+sunTone()*vis*.11,gouge*keep);
+    }
 `
 
 export const timberPost=`

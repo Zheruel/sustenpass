@@ -1,15 +1,9 @@
 import {clamp,smooth,mix,angle} from '../route.js'
+import {Spring} from '../spring.js'
+import {Euler,Vector3} from 'three'
 
-/** A spring that is exact at any frame rate. Heavy things use one of these. */
-export class Spring{
-  constructor(hz,ratio=1){this.w=hz*2*Math.PI;this.r=ratio;this.x=0;this.v=0}
-  to(target,dt){
-    const n=Math.max(1,Math.ceil(dt*180)),h=dt/n,{w,r}=this
-    for(let i=0;i<n;i++){this.v+=((target-this.x)*w*w-2*r*w*this.v)*h;this.x+=this.v*h}
-    return this.x
-  }
-  set(x){this.x=x;this.v=0}
-}
+export {Spring}
+const AT=new Vector3(),TILT=new Euler()
 /** The three player views. They carry the weight of the car: back under
  * power, forward and down on the brakes, and into the bend before it comes. */
 export class Rig{
@@ -19,7 +13,8 @@ export class Rig{
     this.lens=new Spring(.8,1);this.head=new Spring(2.5,.75);this.side=new Spring(2.4,.62);this.nod=new Spring(2.9,.76)
     this.gaze=new Spring(1.35,1);this.tip=new Spring(2.1,.7);this.swing=new Spring(2.15,1);this.loft=new Spring(2.3,.85)
     this.pitchLag=new Spring(4.4,.74);this.rollLag=new Spring(4.8,.72);this.windLag=new Spring(2.2,.83);this.pace=new Spring(1.3,1);this.bend=new Spring(1.7,.95);this.beat=0
-    this.springs=[this.pitchLag,this.rollLag,this.windLag,this.gap,this.dive,this.lean,this.rise,this.lens,this.head,this.side,this.nod,this.gaze,this.tip,this.swing,this.loft,this.bend]
+    this.spine=new Spring(4.6,.42);this.shoulder=new Spring(3.1,.6);this.waist=new Spring(3.1,.6);this.gazeUp=new Spring(1.6,.9);this.gazeRoll=new Spring(1.5,.9)
+    this.springs=[this.spine,this.shoulder,this.waist,this.gazeUp,this.gazeRoll,this.pitchLag,this.rollLag,this.windLag,this.gap,this.dive,this.lean,this.rise,this.lens,this.head,this.side,this.nod,this.gaze,this.tip,this.swing,this.loft,this.bend]
     this.yaw=0;this.aim=0;this.x=1e9;this.z=0
   }
   cut(c){
@@ -112,21 +107,42 @@ export class Rig{
       cam.rotateZ(.16*lateral)
       return
     }
-    const inside=mode===2
     const ax=pull,ay=motion*clamp(c.ay,-12,12)
-    // A head on a neck: it moves late, overshoots a little and comes back.
-    const fore=inside?this.head.to(-ax*.0026,dt):0
-    const x=inside?-.345-this.side.to(ay*.0021,dt):0
-    const lift=this.rise.to(motion*c.bob*(inside?1.6:1.35),dt)
-    const forward=(inside?.0018:1.209)+fore,y=(inside?1.046:1.145)
-    cam.position.set(c.x+Math.cos(c.yaw)*forward-Math.sin(c.yaw)*x,c.y+y+forward*c.grade+x*c.bank+lift+shakeY*.35,c.z+Math.sin(c.yaw)*forward+Math.cos(c.yaw)*x)
+    if(mode===2){this.seated(cam,c,dt,{motion,steady,orbit,tilt,move,wild,u,ax,ay,shakeX,shakeY,knock,lateral,crosswind,axle});return}
+    const lift=this.rise.to(motion*c.bob*1.35,dt)
+    const forward=1.209
+    cam.position.set(c.x+Math.cos(c.yaw)*forward,c.y+1.145+forward*c.grade+lift+shakeY*.35,c.z+Math.sin(c.yaw)*forward)
     const near=(steady?.42:1)*clamp(this.ahead(c,.5,4),-.9,.9)
-    const gaze=this.gaze.to((inside?Math.sign(near)*Math.min(.27,near*near*.55+Math.abs(near)*.12)*smooth(1,7,u):near*.05)*(1-move),dt)
-    const turn=inside?clamp(orbit*.46,-.934,.93):clamp(orbit*.145,-.31,.31)
-    const nod=this.nod.to(ax*(inside?.0023:.0011),dt)
+    const gaze=this.gaze.to(near*.05*(1-move),dt)
+    const nod=this.nod.to(ax*.0011,dt)
+    cam.rotation.set(c.grade+c.pitch*motion*.7+nod-.092+shakeY+knock*.8-.071*tilt,-Math.PI/2-c.yaw-gaze-clamp(orbit*.145,-.31,.31),c.bank+motion*.8*c.roll+shakeX*.5+knock*.4+.24*lateral+.00065*crosswind,'YXZ')
+  }
+  /** The driver's eye. The seat is bolted to the body, so all four springs
+   * reach it: heave, pitch, roll and the twist between the axles. The head
+   * rides on a spine and a neck. It comes late, overshoots a little and never
+   * leaves the seat by more than a few centimetres. The eyes hold the horizon,
+   * so the cabin moves around a steady road and not the road around the cabin. */
+  seated(cam,c,dt,{motion,steady,orbit,tilt,move,wild,u,ax,ay,shakeX,shakeY,knock,lateral,crosswind,axle}){
+    const X=-.345,Y=1.046
+    // Where body and seat have gone, in metres: right, up, back.
+    const twist=(axle[0]-axle[1]-axle[2]+axle[3])*.12
+    const up=c.bob+X*(c.roll+twist),out=-Y*c.roll,back=Y*c.pitch
+    const spine=this.rise.to(up,dt),neck=this.spine.to(spine,dt)
+    // A seat belt holds the chest. Only the head goes on.
+    const fore=this.head.to(-ax*.0026,dt),aside=this.side.to(ay*.0021,dt)
+    const x=X-aside+motion*this.shoulder.to(out,dt),z=motion*this.waist.to(back,dt)-fore,y=Y+motion*neck
+    // Along the axes of the car: on a climb its roof leans back, and so does
+    // the driver.
+    AT.set(x,y+shakeY*.35,z-.0018).applyEuler(TILT.set(c.grade,-Math.PI/2-c.yaw,c.bank,'YXZ'))
+    cam.position.set(c.x+AT.x,c.y+.004+AT.y,c.z+AT.z)
+    const near=(steady?.42:1)*clamp(this.ahead(c,.5,4),-.9,.9)
+    const gaze=this.gaze.to(Math.sign(near)*Math.min(.27,near*near*.55+Math.abs(near)*.12)*smooth(1,7,u)*(1-move),dt)
+    const nod=this.nod.to(ax*.0023,dt)
     // The driver's eyes partially level the horizon on banked bends.
-    const tip=this.tip.to(inside&&!wild?ay*.0014+bank*(steady?.7:.35)+motion*c.roll*.18:0,dt)
-    cam.rotation.set(c.grade+c.pitch*motion*.7+nod-(inside?.093:.092)+shakeY*(inside?.8:1)+knock*.8-.071*tilt,-Math.PI/2-c.yaw-gaze-turn,c.bank+motion*.8*c.roll-tip+shakeX*.5+knock*.4+.24*lateral+.00065*crosswind,'YXZ')
+    const tip=this.tip.to(wild?0:ay*.0014+c.bank*(steady?.7:.35),dt)
+    // Slow leaning takes the view along, quick knocks the eyes take out.
+    const pitch=wild?c.pitch:.62*this.gazeUp.to(c.pitch,dt),roll=wild?c.roll:.50*this.gazeRoll.to(c.roll,dt)
+    cam.rotation.set(c.grade+pitch*motion+nod-.093+shakeY*.8+knock*.8-.071*tilt,-Math.PI/2-c.yaw-gaze-clamp(orbit*.46,-.934,.93),c.bank+motion*roll-tip+shakeX*.5+knock*.4+.24*lateral+.00065*crosswind,'YXZ')
   }
 }
 /** The driver's hands. A key moves the rack faster than any arm could follow,

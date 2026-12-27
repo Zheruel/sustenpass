@@ -2,7 +2,9 @@ import * as T from 'three'
 import {vapour,debris,SHAPES} from './particles.js'
 import {Skids} from './skids.js'
 import {Flame} from './flame.js'
+import {Motes} from './motes.js'
 import {clamp,mix,smooth} from '../route.js'
+import {store} from '../play/store.js'
 
 const R=Math.random,spread=()=>R()*2-1
 // Where the tyres touch and the pipes end, forward and right of the car's
@@ -20,34 +22,53 @@ class Trail{
 }
 
 /** stage.fx: everything a fast car leaves in the air and on the road. It
- * reads the state of the car and nothing else, so film and rivals get the
- * same as the player. */
+ * reads the state of the car and nothing else, so a film gets the same
+ * as the player. */
 export class Effects{
  constructor(stage,common){
   this.stage=stage;this.clock=0
   // How dirty the player's car is. Meadows and gravel add to it, meltwater
   // and snow wash it off again. 0 is polished.
-  this.grime=.05
+  // wear are the chips of a longer life. Both outlast the page.
+  this.grime=.05;this.wear=.02;this.kept=0
   this.u={clock:{value:0},wind:{value:new T.Vector3(1.25,.05,.62)},tailGlow:{value:0},guard:{value:0},zmap:{value:null},lens:{value:new T.Vector2()},halfPixel:{value:new T.Vector2()},shutter:{value:.012}}
   this.soft=vapour(stage,common,this.u,1400)
   this.hard=debris(stage,common,this.u,3000)
   this.skids=new Skids(stage,common,this.u)
   this.flame=new Flame(stage,this.u)
+  this.motes=new Motes(stage,common,this.u.wind)
   // The soft ones are drawn on their own, after the scene.
   this.air=new T.Scene();this.air.matrixWorldAutoUpdate=false;this.air.add(this.soft.mesh)
   stage.scene.add(this.hard.mesh,this.skids.mesh,this.flame.mesh)
   this.trails=new Map();this.f=new T.Vector3();this.p={}
  }
+ /** What the car carries from one visit to the next. */
+ remember(kit){
+  const d=kit.uniforms.patina.value,now=performance.now()
+  if(!this.kept){
+   const c=store.get('coat');this.kept=now
+   if(c){this.grime=clamp(+c.grime||.05,.05,.85);this.wear=clamp(+c.wear||.02,.02,1);d.set(clamp(+c.dust||0,0,1),clamp(+c.scrub||0,0,1));kit.uniforms.soot.value=clamp(+c.soot||.25,.25,1);this.noted=true}
+  }else if(now-this.kept>9000){
+   this.kept=now
+   // Somebody cleared the memory: a fresh car.
+   if(this.noted&&!store.get('coat')){this.wear=.02;this.wash(kit);return}
+   const r=v=>Math.round(v*1e4)/1e4;this.noted=true
+   store.set('coat',{grime:r(this.grime),wear:r(this.wear),dust:r(d.x),scrub:r(d.y),soot:r(kit.uniforms.soot.value)})
+  }
+ }
+ /** Bucket and sponge. Chips stay. */
+ wash(kit=this.stage.kit){this.grime=.05;if(kit){kit.uniforms.patina.value.set(0,0);kit.uniforms.soot.value=.25;kit.uniforms.dirt.value=.05}this.kept=Math.min(this.kept,performance.now()-8800)||1}
  get active(){return this.soft.mesh.visible}
  /** One of everything in front of the camera, for the first picture. */
  rehearse(c){
   const {x,y,z}=c
   for(const k of ['smoke','gravel','petals','snow','spray','sparks','confetti'])this.burst(k,x,y+1,z,0,0,0,1)
-  for(let i=0;i<4;i++)this.skids.touch(-1,x+i,y+.02,z,0,1,.15,.8,this.clock)
+  for(let i=0;i<4;i++)this.skids.touch(-1,x+i,y+.02,z,0,1,.15,.8)
   this.soft.flush(this.clock);this.hard.flush(this.clock);this.skids.flush()
   this.flame.u.level.value=.6
  }
- forget(){this.clear();this.skids.total=this.skids.head=0;this.skids.geometry.instanceCount=0;this.skids.last.clear();this.flame.u.level.value=0}
+ // What was made while warming up goes. Marks driven before stay.
+ forget(){this.clear();this.skids.reset();this.skids.restore();this.flame.u.level.value=0}
  clear(){this.soft.clear();this.hard.clear();this.skids.lift();this.trails.clear()}
 
  smoke(x,y,z,vx,vy,vz,size,alpha,life=2.4,tint=[.96,.97,1],age=0){
@@ -85,10 +106,10 @@ export class Effects{
  trail(id,c,dt,detail=1){
   let t=this.trails.get(id);if(!t)this.trails.set(id,t=new Trail())
   const jump=!(Math.hypot(c.x-t.x,c.z-t.z)<9);t.x=c.x;t.z=c.z
-  if(jump){this.skids.lift();t.due={};t.impact=0;t.heat=[0,0];return t}
+  if(jump){t.carry=null;this.skids.lift();t.due={};t.impact=0;t.heat=[0,0];return t}
   if(!(dt>0))return t
   const u=Math.abs(c.u),cs=Math.cos(c.yaw),sn=Math.sin(c.yaw),p=c.path||{},dir=c.direction||1,bank=c.bank||0,grade=c.grade||0
-  const vx=cs*c.u-sn*c.v,vz=sn*c.u+cs*c.v,clock=this.clock
+  const vx=cs*c.u-sn*c.v,vz=sn*c.u+cs*c.v
   const at=(f,r,h=0)=>[c.x+cs*f-sn*r,c.y+grade*f+bank*r+h,c.z+sn*f+cs*r]
   const pen=c.playback?null:this.skids,width=p.width||3.2,snowy=c.y>2050,tunnel=!!p.tunnel
   // Off the road every wheel is in it. In the air none is.
@@ -106,10 +127,10 @@ export class Effects{
    const [x,y,z]=at(f,side)
    // Marks: rubber on tarmac, a furrow beside it.
    const white=wild?ground==='snow':edge===5&&soil>0
-   if(fly){pen?.touch(id*4+w,x,y,z,-sn,cs,.1,0,clock);continue}
+   if(fly){pen?.touch(id*4+w,x,y,z,-sn,cs,.1,0);continue}
    const depth=wild?this.stage.world.waterDepth(x,z,c.y):0
    if(depth>.026){
-    pen?.touch(id*4+w,x,y,z,-sn,cs,.1,0,clock)
+    pen?.touch(id*4+w,x,y,z,-sn,cs,.1,0)
     const throwOut=side>0?1:-1,flow=smooth(1.7,14,u)*smooth(.02,.21,depth)
     const top=this.stage.world.land(x,z)+depth
     if(id===0)this.grime=Math.max(.05,this.grime-flow*.23*dt)
@@ -123,12 +144,24 @@ export class Effects{
     }
     continue
    }
-   pen?.touch(id*4+w,x,y,z,-sn,cs,back?.152:.124,soil>.3?.55*soil*smooth(1,5,u):clamp((k-.16)*1.25,0,.92),clock,white?2:soil>.3?1:0)
+   pen?.touch(id*4+w,x,y,z,-sn,cs,back?.152:.124,soil>.3?.55*soil*smooth(1,5,u):clamp((k-.16)*1.25,0,.92),white?2:soil>.3?1:0)
+   // Stones lodged in the tread drop out over the next few metres.
+   // Their spacing follows distance, independent of display refresh.
+   if(pen&&u>1){
+    const carry=t.carry??=new Float32Array(4)
+    if(soil>.3&&!white)carry[w]=5
+    else if(carry[w]>0){
+     const left=Math.max(0,carry[w]-u*dt)
+     if(Math.ceil(left)<Math.ceil(carry[w]))pen.grit(x,y,z,-sn,cs,id===0)
+     carry[w]=left
+    }
+   }
    const throwX=vx*.22,throwZ=vz*.22,turn=(side>0?1:-1)
-   if(soil<.5&&k>.12){
+   if(soil<.5&&k>.26){
+    // A quick start only scuffs the rubber; smoke takes a real slide or spin.
     // Close behind the tyre small and thick, then a cloud that grows,
     // thins out and goes with the wind.
-    const n=t.count('s'+w,(k-.08)*mix(40,72,smooth(4,22,u))*detail,dt)
+    const n=t.count('s'+w,(k-.2)*mix(46,82,smooth(4,22,u))*detail,dt)
     for(let i=0;i<n;i++){const a=R()*dt,s=.62+.62*k,big=R()
      this.smoke(x-vx*a+spread()*.10,y+.12,z-vz*a+spread()*.10,vx*(.05+.24*R())+spread()*.7-sn*(turn*.4+outward*(1+2.2*R())),.2+.6*R(),vz*(.05+.24*R())+spread()*.7+cs*(turn*.4+outward*(1+2.2*R())),s*(.8+1.1*big),(.20+.36*k)*(1.1-.35*big)*Math.sqrt(Math.max(.4,detail)),1.5+2.6*k*big+.6*k,undefined,a)}
    }
@@ -193,6 +226,8 @@ export class Effects{
    if(!wild&&hard>.55){const [x,y,z]=at(-1.9,0,.1);this.burst('sparks',x,y,z,vx*.8,1,vz*.8,.8*hard)}
   }
   t.down=down
+  // Really hot brakes smoke when the wind stops.
+  if(t.heat[0]>.72&&u<9)for(let i=t.count('q',9*(t.heat[0]-.6)*(1-u/9)*detail,dt);i--;){const s=R()<.5?-1:1,[x,y,z]=at(1.49,s*.86,.42+.2*R());this.smoke(x,y,z,vx*.4+spread()*.1,.35+.3*R(),vz*.4+spread()*.1,.34,.10,1.5,[.80,.82,.86])}
   // Brake discs take in the speed they lose, and give it to the wind.
   for(let a=0;a<2;a++){
    const take=(c.brake||0)*u*u*(a?.00017:.00033)
@@ -233,6 +268,7 @@ export class Effects{
 
  /** Before the scene is drawn. dt is how long the car's world moved on. */
  update(c,dt){
+  this.skids.moment.value=c.playback?c.time:1e9
   if(c.playback)dt=this.relive(c,dt)
   else if(this.past){
    // Back to now. What hung in the air then still does, if nobody looked
@@ -250,12 +286,16 @@ export class Effects{
   if(kit&&!c.playback&&dt>0&&this.stage.shown){
    const deposits=kit.uniforms.patina.value,metres=Math.abs(c.u)*dt
    const slip=Math.min(1,Math.abs(c.slipR||0)+Math.abs(c.slipF||0)+Math.abs(c.skid||0))
+   this.remember(kit)
    deposits.x=Math.min(1,deposits.x+metres*(c.brake||0)*(.00024+.00033*t.heat[0]))
    deposits.y=Math.min(1,deposits.y+metres*(.000009+.00024*slip))
-   this.grime=Math.min(.85,this.grime+metres*(.000006+.000024*slip))
+   // An hour of clean asphalt shows on the sills, a day of it everywhere.
+   this.grime=Math.min(.85,this.grime+metres*(.000009*(1-this.grime)+.000024*slip))
+   this.wear=Math.min(1,this.wear+(1-this.wear)*metres*smooth(8,40,Math.abs(c.u))*(c.away?6:1)/260000)
   }
-  if(kit){this.u.tailGlow.value=kit.uniforms.braking.value;kit.uniforms.discHeat.value.set(t.heat[0],t.heat[1]);kit.uniforms.dirt.value=this.grime}
+  if(kit){this.u.tailGlow.value=kit.uniforms.braking.value;kit.uniforms.discHeat.value.set(t.heat[0],t.heat[1]);kit.uniforms.dirt.value=this.grime;kit.uniforms.wear.value=this.wear}
   this.flame.update(c,dt,this)
+  this.motes.update(c,dt)
   this.u.clock.value=this.clock
   const {camera,view}=this.stage,chase=!c.playback&&view===0&&(camera.position.x-c.x)**2+(camera.position.z-c.z)**2<100?1:0
   this.u.guard.value=c.playback?0:this.u.guard.value+(chase-this.u.guard.value)*(1-Math.exp(-dt*6))

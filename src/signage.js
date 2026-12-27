@@ -3,7 +3,9 @@ import {beam} from './joinery.js'
 import * as T from 'three'
 import {Batch,shader,vec,add,mult,rand,pos,box,obox} from './graphics.js'
 import {clamp,smooth,mix,gadmenSigns} from './route.js'
-import {crossings} from './margin.js'
+import {crossings,hash} from './margin.js'
+import {grainy} from './world/land.js'
+import {grimeShader} from './road/grime.js'
 
 const white='#fbfaf3',blue='#005699',red='#da231b',black='#14191b'
 function atlas(){
@@ -123,32 +125,73 @@ function atlas(){
  const map=new T.CanvasTexture(canvas);map.anisotropy=4
  return [signs,map]
 }
-const signF=`
+// vC.xy is the place on the plate, -1 to 1; vC.z a number of its own.
+const signF=grainy+grimeShader+`
  uniform sampler2D signs;
  void main(){
   vec4 tex=texture2D(signs,vUV);
   if(tex.a<.47)discard;
   vec3 n=normalize(vN);
-  float d=distance(vP,cameraPosition);
+  float away=distance(vP,cameraPosition),d=distance(vP,cameraPosition+lodShift);
   float vis=shadeAt(vP,n);
   vec2 uv=vec2(dot(vP.xz,vec2(.73,.65)),vP.y);
+  vec2 at=vC.xy;
+  float seed=vC.z,keep=1.-smoothstep(60.,160.,d);
   float tooth=fb(uv*36.);
-  vec3 metal=vec3(.747,.771,.791)*(.913+.149*tooth);
-  vec3 alb=gl_FrontFacing?tex.rgb:metal;
+  vec4 g=grime(vec2(uv.x*.61+seed*7.,-uv.y*.61+seed*3.)),fine=grime(vec2(uv.x,-uv.y)*2.3+seed);
+  vec3 alb;
+  // Rust under the screws and at chipped corners.
+  float corner=smoothstep(.7,.95,abs(at.x))*smoothstep(.55,.92,abs(at.y));
+  float chip=smoothstep(.93,1.06,fine.r*.75+.34*corner+.1*(g.r-.5))*keep;
+  if(gl_FrontFacing){
+    alb=tex.rgb;
+    // Summers of mountain sun leave the film chalky, the reds first.
+    float age=.4+.6*fract(seed*5.3);
+    float red=sat((alb.r-max(alb.g,alb.b))*1.8),grey=dot(alb,vec3(.3,.59,.11));
+    alb=mix(alb,vec3(grey),age*(.1+.32*red));
+    alb=mix(alb,vec3(.74,.75,.72),age*(.09+.16*red+.08*(g.r-.5)));
+    // Rain has drawn the dust down from the top edge; the road throws it
+    // back up from below.
+    float run=grime(vec2(uv.x*.93+seed*3.,-uv.y*.55+seed)).g*smoothstep(.1,1.,at.y+.5*(g.r-.5));
+    alb=mix(alb,vec3(.6,.57,.49),smoothstep(.2,.85,run)*keep*.2);
+    float film=.07+.5*(1.-smoothstep(-1.05,-.25,at.y+.55*(g.r-.5)));
+    alb=mix(alb,SPRAY*(.9+.6*fine.a),film*smoothstep(.2,.95,fine.a+.25*(g.r-.5))*keep);
+    alb=mix(alb,SPRAY*1.25,.1*age);
+    alb=mix(alb,rustTone(fine.a)*.9,chip);
+    // Lichen starts along the edge the water leaves last.
+    float crust=smoothstep(.5,.85,fine.b)*smoothstep(.72,.98,max(abs(at.x),-at.y))*smoothstep(.55,.8,g.r);
+    alb=mix(alb,vec3(.42,.45,.36),crust*keep*.6);
+  }else{
+    // Aluminium gone dull and mottled, marked by what ran down it, with the
+    // maker's plate low on one side.
+    alb=vec3(.54,.555,.55)*(.78+.34*g.r+.12*tooth+.14*(fine.r-.5));
+    float run=grime(vec2(uv.x*.71+seed,-uv.y*.4)).g;
+    alb*=1.-.22*smoothstep(.08,.6,run)*keep;
+    alb=mix(alb,SPRAY,smoothstep(.55,.95,fine.a)*(.25+.4*(1.-smoothstep(-1.,.1,at.y)))*keep);
+    vec2 tag=abs(at-vec2(.45,-.5))-vec2(.17,.1);
+    if(max(tag.x,tag.y)<0.){
+      float line_=step(.62,fract(at.y*17.))*step(.25,fine.b);
+      alb=mix(vec3(.72,.71,.66),vec3(.14),line_)*(.85+.2*g.r);
+    }
+    alb=mix(alb,rustTone(fine.a),chip*.8);
+  }
   vec3 col=lit(alb,n,vis,.97);
-  if(gl_FrontFacing)col=mix(col,alb*(.873+.161*vis)*mix(skyTint,.5*(skyTint+sunTint),vis),.51);
+  if(gl_FrontFacing)col=mix(col,alb*(.873+.161*vis)*mix(skyTint,.5*(skyTint+sunTint),vis),.45);
   else{
     float rim=pow(1.-abs(dot(n,normalize(cameraPosition-vP))),3.);
-    col=mix(col,metal*(.69+.14*vis+.14*rim)*mix(skyTint,.5*(skyTint+sunTint),vis),.82);
+    col=mix(col,alb*(.95+.19*vis+.2*rim)*mix(skyTint,.5*(skyTint+sunTint),vis),.6);
   }
-  gl_FragColor=vec4(fogged(col,vP,d),1.);
+  gl_FragColor=vec4(fogged(col,vP,away),1.);
  }`
 const zinc=[.747,.783,.805],steel=[.376,.397,.418],wood=[.416,.335,.245],dark=[.217,.164,.109]
-function pole(batch,base,top,r,b,col,segments=8){
+// Given the height of the ground, the uv of a galvanised post carries the
+// height over it.
+function pole(batch,base,top,r,b,col,segments=8,ground){
  const p=(a,point,r)=>add(point,[Math.sin(a),0,Math.cos(a)],r)
  for(let j=0;j<segments;j++){
    const first=Math.PI*2*j/segments,next=Math.PI*2*(j+1)/segments
-   batch.quad(p(first,base,r),p(next,base,r),p(next,top,b),p(first,top,b),col)
+   if(ground===undefined)batch.quad(p(first,base,r),p(next,base,r),p(next,top,b),p(first,top,b),col)
+   else batch.quad(p(first,base,r),p(next,base,r),p(next,top,b),p(first,top,b),col,.1,top[1]-base[1],3.5,base[1]-ground)
  }
 }
 function signs(stage){
@@ -169,8 +212,14 @@ function signs(stage){
    const depth=side*(p.width+l)
    const base=pos(p,depth)
    const high=Array.isArray(key)?h:key==='2224'?h+.11:h
-   const heading=p.h+turn
-   const f=[dir*Math.cos(heading),0,dir*Math.sin(heading)],r=[-f[2],0,f[0]]
+   // Frost, ploughs and passing elbows leave no sign quite plumb.
+   const post_=typeof key==='string'&&key.startsWith('Post'),chevron=typeof key==='string'&&key.startsWith('turn')
+   const give=post_?.2:chevron?1.6:1,n1=hash(s*1.73+side*7+dir*3)-.5,n2=hash(s*3.11-side*5+dir)-.5
+   const heading=p.h+turn+n1*n2*.3*give
+   const f=[dir*Math.cos(heading),0,dir*Math.sin(heading)],r0=[-f[2],0,f[0]]
+   const roll=(n1>0?1:-1)*(.008+.055*n1*n1*4*Math.abs(n1))*give,nod=n2*.045*give
+   const up=[r0[0]*roll+f[0]*nod,1,r0[2]*roll+f[2]*nod],r=[r0[0],-roll,r0[2]]
+   const seed=hash(s*.917+side*2.3+dir)
    const shapes=Array.isArray(key)?key:[[key,w,0]]
    let top=high
    for(const [id,width,offset] of shapes){
@@ -178,11 +227,12 @@ function signs(stage){
      const ht=width/ratio
      const middle=high+offset
      top=Math.max(top,middle+ht*.422)
-     const xy=(x,y)=>add(add(base,[0,middle+y,0]),r,x)
+     const xy=(x,y)=>add(add(base,up,middle+y),r,x)
      const pt=(x,y)=>add(xy(x*width*.5,y*ht*.5),f,-.076)
      cards.quad(pt(-1,-1),pt(1,-1),pt(1,1),pt(-1,1),[1,1,1],c/4096,d/2048,a/4096,b/2048)
+     cards.color.splice(-12,12,-1,-1,seed,1,-1,seed,1,1,seed,-1,1,seed)
      if(width>.59&&ht>.31){
-       const label=(x,y,w,h,tone,d)=>obox(solid,add(xy(width*.223+x,-.118*ht+y),f,-.072+d),mult(r,w),[0,h,0],mult(f,.001),tone)
+       const label=(x,y,w,h,tone,d)=>obox(solid,add(xy(width*.223+x,-.118*ht+y),f,-.072+d),mult(r,w),mult(up,h),mult(f,.001),tone)
        label(0,0,.063,.029,[.91,.924,.928],0)
        label(-.045,0,.013,.024,[.148,.331,.465],.003)
        for(let j=0;j<3;j++)label(.009+.003*j,.014-.013*j,.031+.003*j,.002,dark,.003)
@@ -190,19 +240,19 @@ function signs(stage){
      }
      if(width>.57)for(const y of [-.272,.272]){
        const v=add(xy(0,y*ht),f,-.056)
-       obox(metal,v,mult(r,width*.322),[0,.021,0],mult(f,.013),zinc)
-       obox(solid,xy(0,y*ht),mult(r,.063),[0,.024,0],mult(f,.051),steel)
+       obox(metal,v,mult(r,width*.322),mult(up,.021),mult(f,.013),zinc)
+       obox(solid,xy(0,y*ht),mult(r,.063),mult(up,.024),mult(f,.051),steel)
        for(const dx of [-.048,.048]){
          const lug=add(xy(dx,y*ht),f,.054)
-         obox(metal,lug,mult(r,.012),[0,.013,0],mult(f,.007),zinc)
-         obox(solid,add(lug,f,.009),mult(r,.005),[0,.005,0],mult(f,.005),dark)
+         obox(metal,lug,mult(r,.012),mult(up,.013),mult(f,.007),zinc)
+         obox(solid,add(lug,f,.009),mult(r,.005),mult(up,.005),mult(f,.005),dark)
        }
-       obox(metal,add(xy(0,y*ht),f,.055),mult(r,.036),[0,.018,0],mult(f,.004),zinc)
+       obox(metal,add(xy(0,y*ht),f,.055),mult(r,.036),mult(up,.018),mult(f,.004),zinc)
      }
    }
    if(post){
      const r=key==='2224'?.048:.032
-     pole(metal,add(base,[0,-.96,0]),add(base,[0,top,0]),r*1.042,r,zinc)
+     pole(metal,add(base,up,-.96),add(base,up,top),r*1.042,r,zinc,8,base[1])
      if(l<1.6)box(solid,p,depth,-.089,0,.233,.292,.23,[.462,.455,.442])
    }
  }
@@ -343,6 +393,53 @@ function boundaries(stage,rows){
    stage.scene.add(grp)
  }
 }
+// Analytic pixel coverage for the 13 mm village wires. Project a ribbon
+// wide enough for one filter footprint, then integrate the real diameter
+// across it. Adjacent spans share the same tangent at every join.
+function villageWires(stage,paths){
+ const g=new T.BufferGeometry(),positions=[],tangents=[],sides=[],indices=[]
+ for(const path of paths){
+  for(let i=0;i<path.length;i++){
+   const k=sides.length,d=add(path[Math.min(i+1,path.length-1)],path[Math.max(0,i-1)],-1)
+   positions.push(...path[i],...path[i]);tangents.push(...d,...d);sides.push(-1,1)
+   if(i)indices.push(k-2,k-1,k,k,k-1,k+1)
+  }
+ }
+ g.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+ g.setAttribute('axis',new T.Float32BufferAttribute(tangents,3))
+ g.setAttribute('edge',new T.Float32BufferAttribute(sides,1))
+ g.setIndex(indices)
+ const height={value:1080}
+ const mat=shader({...stage.u,bufferHeight:height},`
+   varying float across;
+   void main(){
+    float pixel=max(1e-6,length(vec2(dFdx(across),dFdy(across))));
+    float radius=.0065/pixel,offset=abs(across)/pixel;
+    float cover=clamp(radius+.5-offset,0.,min(1.,2.*radius));
+    vec3 light=daylight(vP);
+    vec3 c=vec3(.088,.08,.079)*(.62+.38*light.g);
+    gl_FragColor=vec4(fogged(c,vP,length(cameraPosition-vP)),cover);
+   }`,`
+   attribute vec3 axis;
+   attribute float edge;
+   varying float across;
+   varying vec3 vP;
+   uniform float bufferHeight;
+   void main(){
+    vP=position;
+    vec4 p=modelViewMatrix*vec4(position,1.);
+    vec3 t=mat3(modelViewMatrix)*axis;
+    vec2 d=t.xy*(-p.z)+p.xy*t.z;
+    vec2 n=vec2(-d.y,d.x)/max(.00001,length(d));
+    across=edge*(.0065+2.*abs(p.z)/(bufferHeight*projectionMatrix[1][1]));
+    p.xy+=n*across;
+    gl_Position=projectionMatrix*p;
+   }`,{transparent:true,depthWrite:false,forceSinglePass:true})
+ const mesh=new T.Mesh(g,mat)
+ mesh.name='village wires'
+ mesh.onBeforeRender=r=>{height.value=r.getRenderTarget()?.height||r.domElement.height}
+ return mesh
+}
 function village(stage){
  const metal=new Batch(),b=new Batch(),diff=new Batch(),road=stage.road
  for(const s of [276,315,351,387,423,459,495,530]){
@@ -355,15 +452,16 @@ function village(stage){
    box(b,p,l-side*.647,h-.041,0,.633,.124,.24,[.263,.29,.315])
    box(diff,p,l-side*.65,h-.118,0,.577,.047,.212,[.788,.779,.696])
  }
+ const wires=[]
  // Shallow cable sag between the street brackets, above the vehicle envelope.
  for(const [a,z,side] of [[276,315,-1],[351,387,1],[387,423,1],[459,495,-1]]){
    const point=s=>{const p=road.at(s);return pos(p,side*(p.width+(side<0||s===387||s===423?1.23:.826)),5.39)}
    const from=point(a),delta=add(point(z),from,-1)
-   let prev=from
+   const path=[from];wires.push(path)
    for(let j=1;j<=16;j++){
      const v=j/16,next=add(from,delta,v)
      next[1]-=.43*4*v*(1-v)
-     beam(b,prev,next,.013,.013,[.088,.08,.079]);prev=next
+     path.push(next)
    }
  }
  // Public hydrants across the footway from the village yards.
@@ -374,6 +472,7 @@ function village(stage){
    box(b,p,l,.443,0,.266,.093,.074,steel)
  }
  const group=new T.Group(),p=road.at(407)
+ group.add(villageWires(stage,wires))
  metal.mesh(stage.solids[6],group);b.mesh(stage.solids[0],group);diff.mesh(stage.solids[0],group)
  stage.scene.add(group)
  stage.chunk(group,vec(p.x,p.y,p.z),165,577)

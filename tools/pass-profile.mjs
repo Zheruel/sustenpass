@@ -26,7 +26,13 @@ await test(async(page,errors)=>{
     if(q)gl.endQuery(timer.TIME_ELAPSED_EXT)
     sync();total.push(performance.now()-t)
    }
-   await new Promise(requestAnimationFrame)
+   // Timer results may arrive several browser turns after readPixels on Metal.
+   if(queries.length){
+    gl.flush()
+    const until=performance.now()+2000
+    while(!gl.getQueryParameter(queries.at(-1),gl.QUERY_RESULT_AVAILABLE)&&performance.now()<until)
+     await new Promise(done=>setTimeout(done,4))
+   }
    const disjoint=timer&&gl.getParameter(timer.GPU_DISJOINT_EXT)
    for(const q of queries){
     if(!disjoint&&gl.getQueryParameter(q,gl.QUERY_RESULT_AVAILABLE))gpu.push(gl.getQueryParameter(q,gl.QUERY_RESULT)/1e6)

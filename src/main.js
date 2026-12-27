@@ -2,6 +2,8 @@ import {streamDecoder} from './assets.js'
 import payload from './world/payload.js?raw'
 import {compress} from './world/compress.js'
 import {festival} from './world/fest.js'
+import {forestFloor} from './world/floor.js'
+import {wildflowers} from './world/flora.js'
 import './style.css'
 import {Controls} from './controls.js'
 import {reflections} from './reflections.js'
@@ -83,7 +85,9 @@ async function start(){
   growForest(stage,assets.data)
   groundCover(stage,assets.data)
   scree(stage,assets.data)
-  festival(stage)
+  wildflowers(stage,assets.data)
+  forestFloor(stage,assets.data)
+  festival(stage,assets.data)
   mark('vegetation')
   await checkpoint(.807)
   const worldCompiled=stage.renderer.compileAsync(stage.scene,stage.camera)
@@ -118,7 +122,6 @@ async function start(){
   }
   game.intro()
   for(const key of commands)game.handle(key)
-  stage.fit.prefer(!!game.options.smooth)
   game.frame(1/60)
   stage.fit.measure(()=>game.frame(0))
   game.frame(1/60)

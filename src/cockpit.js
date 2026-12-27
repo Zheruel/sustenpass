@@ -22,7 +22,7 @@ export function cockpit(stage,body,mat){
  },interior,mat,'seats')
  const wheel=steering(interior,mat)
  const drive=driver(interior,mat)
- const update=stage?instruments(interior,stage):()=>{}
+ const update=stage?instruments(interior,stage,mat.uniforms):()=>{}
  return (car,view)=>{
    interior.visible=view!==1
    buckets.visible=view!==1

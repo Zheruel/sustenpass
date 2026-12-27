@@ -76,7 +76,7 @@ export function shoots(stage,data,shapes,mat){
   shapes[k].setAttribute('shootCenter',new T.BufferAttribute(centre,3))
  }
  const update=()=>{
-  const cam=stage.camera.position
+  const cam=stage.eye
   near.length=0
   for(const {form,list} of trees){
    const dx=form[0]-cam.x,dz=form[2]-cam.z

@@ -71,7 +71,7 @@ export class Aloft{
    const m=new T.InstancedMesh(g,new T.ShaderMaterial({uniforms:stage.u,vertexShader:vertex,fragmentShader:fragment,side:T.DoubleSide,defines}),n);m.frustumCulled=false;stage.scene.add(m);return m
   }
   // Paragliders circle beside the road, always at a height where they are seen.
-  const road=stage.road,p={},spots=[[980,-1,190,140],[5200,1,190,150],[9200,1,190,150],[13500,1,180,140]]
+  const road=stage.road,p={},spots=[[980,-1,190,140],[5200,1,190,150],[9200,1,190,150],[13500,1,180,140],[1330,-1,150,170],[14860,1,170,210]]
   this.gliders=spots.map(([s,side,off,h],i)=>{const a=road.at(s,p),x=a.x-a.sn*side*off,z=a.z+a.c*side*off;return {x,z,y:Math.max(a.y+h,land(x,z)+70),r:46+13*(i%4),w:(i%2?1:-1)*(8.6+i%3),ph:i*2.1}})
   const bright=[[.62,.07,.05],[.75,.74,.7],[.04,.16,.36],[.72,.38,.05],[.2,.32,.12]],n=this.gliders.length
   this.wings=make(glider(),n,{},this.gliders.flatMap((_,i)=>bright[i%5]),this.gliders.flatMap((_,i)=>bright[(i*2+1)%5===i%5?(i+1)%5:(i*2+1)%5]),this.gliders.flatMap(()=>[0,0,0,0]))

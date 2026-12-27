@@ -13,7 +13,7 @@ export const pageShader=`
   if(any(lessThan(ij,ivec2(0)))||any(greaterThan(ij,ivec2(9))))return;
   int k=(ij.y%4)*4+ij.x%4;
   if(pageIds[k>>2][k&3]!=ij.y*10+ij.x)return;
-  vec2 delta=abs(uv*vec2(20000.,16000.)-vec2(10000.,7000.)-cameraPosition.xz);
+  vec2 delta=abs(uv*vec2(20000.,16000.)-vec2(10000.,7000.)-(cameraPosition+lodShift).xz);
   float weight=pageFade[k>>2][k&3]*(1.-smoothstep(.76,1.,max(delta.x/2780.,delta.y/2224.)));
   vec2 dim=vec2(816.,1184.),size=vec2(800.,640.)/dim;
   // The permanent map is already filtered beyond a four-texel footprint.
@@ -56,7 +56,7 @@ export function surveyPages(stage){
   })
  }
  function update(dt,all=false){
-  const {x,z}=stage.camera.position
+  const {x,z}=stage.eye
   // Hold a tenth of a cell past each border to avoid reloading columns
   // when the camera swings back across a switchback.
   const px=(x+10000)/2000,pz=(z+7000)/1600
@@ -79,7 +79,7 @@ export function surveyPages(stage){
    missing++
    const job=busy.get(id)
    if(!job){if(busy.size<(all?16:4))request(id);continue}
-   if(!job.image||!batch||(!all&&sent>=4))continue
+   if(!job.image||!batch||(!all&&(sent>=4||!sent&&stage.pageBatch)))continue
    const target=gl.TEXTURE_2D_ARRAY
    r.state.activeTexture(gl.TEXTURE0)
    r.state.bindTexture(target,r.properties.get(texture).__webglTexture)
@@ -89,7 +89,7 @@ export function surveyPages(stage){
    r.state.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE)
    gl.texSubImage3D(target,0,0,0,slot,816,1184,1,gl.RGBA,gl.UNSIGNED_BYTE,job.image)
    job.image.close?.();busy.delete(id);ids[slot]=id;fade[slot]=all?1:0
-   sent++;state.uploads++
+   stage.pageBatch=true;sent++;state.uploads++
   }
   if(sent)gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
   return missing

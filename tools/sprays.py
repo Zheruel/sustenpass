@@ -75,3 +75,47 @@ def branches(folder):
                 pieces.append([shape[keep], uv[mask][keep], n[mask][keep] @ frame,
                                np.ones((keep.sum(), 3), 'f4'), t])
             yield pieces
+
+
+# A solidly needled spot of the twig scan and its colour, for needles that
+# are modelled by hand.
+SPOT, SPOT_COLOUR = np.float32((.076904, .121338)), np.float32((.353, .302, .204))
+
+
+def pine_shoots(tube, frame, scan_average, needle):
+    """Shoots of mountain pine (Pinus mugo), one long like the fir sprays:
+    a brown stalk with stiff needles in pairs all round, leaning forward.
+    needle: the reflectance wanted, scan_average: what the fir scan has."""
+    rng = np.random.default_rng(1877)
+    tint = np.float32((.158, .212, .128)) * scan_average / (SPOT_COLOUR * needle)
+    for _ in range(6):
+        bend = rng.uniform(-.05, .09)
+        axis = lambda s: np.float32((.92 * s, bend * s * s + .05 * s, 0))
+        points, uvs, normals, tints = [], [], [], []
+        for s in np.arange(.04, 1.0, .0085):
+            turn = rng.uniform(0, 6.283)
+            for k in range(5):
+                a = turn + k * 1.257 + rng.uniform(-.3, .3)
+                out = np.float32((0, np.cos(a), np.sin(a)))
+                lean = rng.uniform(.55, .85) + .5 * max(0, s - .8)
+                way = np.float32((np.cos(1.3 - lean), 0, 0)) + out * np.sin(1.3 - lean)
+                way /= np.linalg.norm(way)
+                wide = np.cross(way, out + np.float32((.01, .02, .03)))
+                wide *= .0085 / np.linalg.norm(wide)
+                base = axis(min(s, .97))
+                tip = base + way * rng.uniform(.19, .27) * (1 - .25 * max(0, s - .85) / .15)
+                normal = np.cross(wide, way)
+                normal /= np.linalg.norm(normal)
+                if normal @ out < 0:
+                    normal = -normal
+                # Young needles at the end of the shoot are paler.
+                shade = rng.uniform(.82, 1.14) * (1 + .22 * max(0, s - .7))
+                points.append((base - wide, base + wide, tip))
+                uvs.append((SPOT, SPOT, SPOT))
+                normals.append((normal + out * .6,) * 3)
+                tints.append(tint * shade * np.float32((1, 1.02, .97)))
+        stalk = tube([axis(s) for s in np.linspace(0, .97, 7)],
+                     [.017 * (1 - s) + .007 for s in np.linspace(0, 1, 7)], .7)
+        unit = np.float32(normals)
+        unit /= np.linalg.norm(unit, axis=2, keepdims=True)
+        yield [[np.float32(points), np.float32(uvs), unit, np.float32(tints), 0], stalk]

@@ -23,7 +23,7 @@ const ticks=Array.from({length:10},(_,i)=>{const t=(.75+1.5*i*1000/TOP)*Math.PI,
 export class Hud{
   constructor(road){
     this.road=road
-    for(const id of ['notice','hint','speed','gear','dial','aid'])this[id]=new Text(el(id))
+    for(const id of ['notice','hint','speed','unit','gear','dial','aid'])this[id]=new Text(el(id))
     el('dial').querySelector('svg').innerHTML=`<path class="tick" d="${ticks}"/><path class="track" d="${arc(R)}"/><path class="revs" d="${arc(R)}" stroke-dasharray="0 999"/><path class="red" d="${arc(R,RED/TOP,1)}"/>`
     const q=(id,s)=>new Text(el(id).querySelector(s))
     this.revs=q('dial','.revs');this.mini=el('mini')
@@ -43,7 +43,7 @@ export class Hud{
     const revs=Math.round(clamp(c.rpm/TOP,0,1)*200)/200
     if(revs!==this.revsAt){this.revsAt=revs;this.revs.node.setAttribute('stroke-dasharray',(revs*SWEEP).toFixed(1)+' 999')}
     // What the electronics are doing, as small as the lamps in the real car.
-    const aid=c.assist===0?'':c.abs>.4&&c.brake>.2?'ABS':c.esc>.35?'PSM':c.tc>.45&&c.throttle>.3?'TC':'';if(aid)this.aid.set(aid);this.aid.fade(aid?.9:0)
+    const aid=c.assist===0?'':c.abs>.4&&c.brake>.2?'ABS':c.esc>.35?'PSM':c.tc>.45&&c.throttle>.3?'TC':'';if(aid)this.aid.set(aid);this.aid.fade(aid?.95:0);this.unit.fade(aid?0:.75)
     if(now>this.noticeEnd){this.notice.fade(0);if(this.wait.length&&now>this.noticeEnd+350&&!g.winding&&!g.away)this.say(...this.wait.shift())}
     if(g.info)this.notice.fade(0);this.hint.cls(g.info?'all':'')
     // One line at a time, in one place.

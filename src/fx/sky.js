@@ -1,12 +1,15 @@
 import * as T from 'three'
 
 /** Clouds with a body. They are marched through a noise volume into a map of
- * the sky, a small tile every frame, so a full sky costs next to nothing and
+ * the sky, one small tile at a time, so a full sky costs next to nothing and
  * the whole valley can reflect it. Beside the sky the same map holds the
  * shadow the clouds throw on the ground. Both drift between two updates. */
 export const SKY=2048,SHADE=512,PAD=8,WIDE=SKY,TALL=SKY+SHADE+2*PAD
 export const PERIOD=19200,BASE=3350,TOP=4500
 const TILES=8,PARTS=TILES*TILES+4
+/** Where the clouds among the mountains keep their shadows: texels in the
+ * free corner, metres in the world and the level at which a ray is counted. */
+export const BANK={u:804,v:SKY+PAD+2,w:172,h:124,cell:80,x:-6000,z:-5000,level:2500}
 
 /** For the shared shader code: where a direction and a place are in the map. */
 export const skyMap=`
@@ -27,7 +30,11 @@ export const skyMap=`
     // Leave bright windows between clouds, with a deeper penumbra
     // on high, exposed ridges.
     float altitude=smoothstep(1450.,2350.,p.y);
-    return mix(.31-.13*altitude,1.,smoothstep(.05,.72+.08*altitude,light));
+    light=mix(.255-.14*altitude,1.,smoothstep(.13,.86+.075*altitude,light));
+    vec2 b=(p.xz+sun.xz/max(.12,sun.y)*(${BANK.level}.-p.y)-vec2(${BANK.x}.,${BANK.z}.))/${BANK.cell}.;
+    b=clamp(b,vec2(.5),vec2(${BANK.w-.5},${BANK.h-.5}));
+    float bank=textureLod(sky,(vec2(${BANK.u}.,${BANK.v}.)+b)/vec2(${WIDE}.,${TALL}.),0.).a;
+    return light*mix(mix(.34,1.,bank),1.,smoothstep(2620.,2900.,p.y));
   }`
 
 const noise=`
@@ -112,8 +119,8 @@ const march=field+`
     // Light that has been scattered often gets further than light that has not.
     float beam=1.31*exp(-shadow*.051)+.29*exp(-shadow*.0091)+.042*exp(-shadow*.0016);
     float lining=smoothstep(.32,.94,mu)*exp(-shadow*.041);
-    float powder=(1.-.55*exp(-s*30.))*(1.+.21*lining);
-    vec3 glow=sunInk*beam*lobe*powder*.67*mix(.42,1.22,smoothstep(.045,.65,height))+mix(baseInk*.86,skyInk,smoothstep(.04,.77,height)*(.55+.45*exp(-shadow*.02)));
+    float powder=(1.-.55*exp(-s*30.))*(1.+.42*lining);
+    vec3 glow=sunInk*beam*lobe*powder*.67*mix(.42,1.22,smoothstep(.045,.65,height))+mix(baseInk*.76,skyInk,smoothstep(.04,.77,height)*(.55+.45*exp(-shadow*.02)));
     float a=1.-exp(-s*dt*.036);
     sum+=T0*a*glow;depth+=T0*a*t;weight+=T0*a;T0*=1.-a;
     if(T0<.02)break;
@@ -165,7 +172,7 @@ export class Clouds{
   this.u={volume:{value:volume.texture},cover:{value:.36},shape:{value:1},origin:{value:new T.Vector2()},eyeHeight:{value:1600},
    lightFrom:{value:new T.Vector3()},sunInk:{value:new T.Vector3()},skyInk:{value:new T.Vector3()},baseInk:{value:new T.Vector3()},farInk:{value:new T.Vector3()}}
   this.march=screen(march,this.u);this.cast=screen(cast,this.u)
-  this.wind=new T.Vector2(17,9);this.time=0;this.part=0
+  this.wind=new T.Vector2(17,9);this.time=0;this.part=0;this.credit=0
   this.taken=[0,1,2].map(()=>({x:0,z:0,ox:0,oz:0}))
   u.cloudWind={value:new T.Vector2()};u.sky={value:null};u.cloudDrift={value:new T.Vector2()};u.skyBefore={value:null};u.driftBefore={value:new T.Vector2()};u.skyFade={value:1}
   this.dirty=true
@@ -207,7 +214,7 @@ export class Clouds{
   this.begin();for(let i=0;i<PARTS;i++)this.piece(i);this.turn()
   this.dirty=false;this.whole=true;this.begin();this.stage.renderer.setRenderTarget(null)
  }
- update(dt){
+ update(dt,busy=false){
   const r=this.stage.renderer,{u,camera}=this.stage,auto=r.autoClear
   this.time+=dt;r.autoClear=false
   // A jump takes the sky along, and the next map sets it right unseen.
@@ -215,11 +222,22 @@ export class Clouds{
   if(this.x!==undefined&&(x-this.x)**2+(z-this.z)**2>9e4){for(const o of this.taken){o.x+=x-this.x;o.z+=z-this.z}if(!this.next)this.begin()}
   this.x=x;this.z=z
   if(this.dirty)this.all()
-  else if(dt>0&&!this.next){this.piece(this.part++);if(this.part>=PARTS){this.turn();this.whole=false;this.begin()}r.setRenderTarget(null)}
+  else if(dt>0&&!this.next){
+   // Wind and parallax still move every frame. Recompute the underlying
+   // volume at a fixed cadence, without accumulating debt across a pause.
+   this.credit=Math.min(2,this.credit+Math.min(1,dt*48))
+   // Defer once on a shadow refresh. Continuous turns must not starve it.
+   if(this.credit>=1&&(!busy||this.credit>=2)){
+    this.credit--
+    this.piece(this.part++)
+    if(this.part>=PARTS){this.turn();this.whole=false;this.begin()}
+    r.setRenderTarget(null)
+   }
+  }
   r.autoClear=auto
   const slide=(o,to)=>to.set(this.wind.x*this.time-o.ox-(camera.position.x-o.x),this.wind.y*this.time-o.oz-(camera.position.z-o.z))
   slide(this.taken[0],u.cloudDrift.value);slide(this.taken[1],u.driftBefore.value)
   u.cloudWind.value.set(this.wind.x*this.time%PERIOD,this.wind.y*this.time%PERIOD)
-  u.skyFade.value=this.whole?1:Math.min(1,this.part/PARTS*1.6)
+  u.skyFade.value=this.whole?1:Math.min(1,(this.part+Math.min(1,this.credit))/PARTS*1.6)
  }
 }

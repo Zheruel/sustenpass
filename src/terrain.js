@@ -12,10 +12,11 @@ import {visibility} from './world/visibility.js'
 import {surveyPages} from './world/pages.js'
 import {terrainStream} from './world/terrain-stream.js'
 import {Ortho} from './world/ortho.js'
+import {grimeCount,grimeLayers} from './road/grime.js'
 
 /** Keep the surface scans and local relief in one texture unit. */
-function soils(stage){
- const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony','strata','talus','outcrops'],layers=names.length,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
+function soils(stage,geology){
+ const n=1024,names=['leafy','needles','earth','gravelN','earthN','asphalt',null,'dry','gravel','stony','strata','talus','outcrops'],layers=names.length+2+grimeCount,data=new Uint8Array(n*n*4*layers),canvas=document.createElement('canvas');canvas.width=canvas.height=n
  const c=canvas.getContext('2d',{willReadFrequently:true})
  const pixels=k=>{c.drawImage(stage.u[k].value.image,0,0,n,n);return c.getImageData(0,0,n,n).data}
  names.forEach((k,i)=>{if(k)data.set(pixels(k),i*n*n*4)})
@@ -28,12 +29,17 @@ function soils(stage){
   const a=v[j*cells+i],b=v[j*cells+(i+1)%cells],c=v[(j+1)%cells*cells+i],d=v[(j+1)%cells*cells+(i+1)%cells];data[o]=255*((a+(b-a)*f)*(1-g)+(c+(d-c)*f)*g);data[o+3]=255
  }
  stage.world.aprons.pack(data,6*n*n*4)
+ // The two layers of the geology of the whole map: 13 and 14.
+ data.set(new Uint8Array(geology),names.length*n*n*4)
+ grimeLayers(data,(names.length+2)*n*n*4,stage)
  const t=new T.DataArrayTexture(data,n,n,layers);t.wrapS=t.wrapT=T.RepeatWrapping;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true
  stage.renderer.initTexture(t);stage.u.soil={value:t}
 }
 export function mountains(stage,data){
  const world=stage.world=new Ground(stage.road),near=[]
- soils(stage)
+ // Kept for the planting: water flow and snow by place, see tools/geology.mjs.
+ stage.geology=new Uint8Array(data.geology)
+ soils(stage,data.geology);delete data.geology
  surveyPages(stage)
  stage.ortho=new Ortho(stage)
  for(const k in data)if(k.startsWith('survey')){stage.ortho.add(data[k]);delete data[k]}
@@ -138,12 +144,13 @@ export function mountains(stage,data){
   delete data[key]
  }
  group.updateMatrixWorld(true)
+ stage.banks_?.survey(tiles.map(t=>t.full.geometry))
  world.obstacles(data)
  stage.cullLand=visibility(stage,tiles)
  ;(stage.alive||=[]).push((dt,c)=>{
   world.prepare(c.x,c.z)
   stream?.stream(c)
-  const eye=stage.camera.position
+  const eye=stage.eye
   // The actual distance to the box keeps detailed ground under the car
   // without drawing a full tile through the mountainside across the gorge.
   const pixels=stage.optics.main.height*stage.camera.projectionMatrix.elements[5]*.5

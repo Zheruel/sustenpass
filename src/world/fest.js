@@ -5,12 +5,14 @@ import {People} from './people.js'
 import {Herd} from './herd.js'
 import {Aloft} from './aloft.js'
 import {wild} from './wild.js'
+import {landmarks} from './landmarks.js'
+import {Fauna} from './fauna.js'
 
 // A village on a holiday: a few flags, a tent, lamps and a handful of
 // people, in Gadmen, at Steingletscher and on the pass. All of it on open
 // ground well away from the road. Nothing on it, over it or right beside it.
 const FLAG=8,GROUP=15
-const PLACES=[{s:470,side:-1,flags:2,tents:1,guests:6},{s:690,side:-1,flags:1,tents:0,guests:4},{s:11470,side:-1,flags:2,tents:1,guests:5},{s:16010,side:-1,flags:1,tents:1,guests:6}]
+const PLACES=[{s:470,side:-1,flags:2,tents:1,guests:13},{s:690,side:-1,flags:1,tents:0,guests:8},{s:11470,side:-1,flags:2,tents:1,guests:11},{s:16010,side:-1,flags:1,tents:1,guests:13}]
 class Site{
  constructor(stage,s){
   this.stage=stage;this.s=s;const p=this.p=stage.road.at(s,{})
@@ -99,10 +101,10 @@ function corner(stage,people,rnd,{s,side,flags=2,tents=1,guests=6}){
 }
 
 const puffV=`
- attribute vec4 iAt;uniform float t;varying vec2 vUV;varying vec3 vP;varying float vA,vS;
+ attribute vec4 iAt;uniform float t,gusting,gale;varying vec2 vUV;varying vec3 vP;varying float vA,vS;
  void main(){
   float k=float(gl_InstanceID%9),a=fract(t*.055+k/9.+iAt.w),s=.28+2.7*a*(.6+.4*a);
-  vec3 c=iAt.xyz+vec3(1.,0.,.45)*(6.2*a*a+.7*sin(t*.4+iAt.w*40.)*a)+vec3(0.,1.,0.)*(5.6*a-1.6*a*a)+.35*vec3(sin(k*7.+a*5.),0.,cos(k*5.+a*4.))*a;
+  vec3 c=iAt.xyz+vec3(.86,0.,.51)*((3.8+4.5*gusting+3.*gale)*a*a+.7*sin(t*.4+iAt.w*40.)*a)+vec3(0.,1.,0.)*(5.6*a-1.6*a*a)+.35*vec3(sin(k*7.+a*5.),0.,cos(k*5.+a*4.))*a;
   vec3 r=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]),u=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]);
   float an=k*2.1+a*.9;vec2 q=mat2(cos(an),-sin(an),sin(an),cos(an))*position.xy;
   vUV=position.xy;vS=k+iAt.w*30.;vA=smoothstep(0.,.08,a)*pow(1.-a,1.7);vP=c+(r*q.x+u*q.y)*s;
@@ -117,7 +119,7 @@ const puffF=common+`
   gl_FragColor=vec4(fogged(c,vP,length(cameraPosition-vP)),a);
  }`
 function smoke(stage){
- const list=(stage.chimneys||[]).filter((_,i)=>i%5<3);if(!list.length)return
+ const list=(stage.chimneys||[]).filter((_,i)=>i%7===2);if(!list.length)return
  const groups=new Map();for(const c of list){const k=Math.floor(c[0]/160)+','+Math.floor(c[2]/160);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(c)}
  const mat=new T.ShaderMaterial({uniforms:stage.u,vertexShader:puffV,fragmentShader:puffF,transparent:true,depthWrite:false})
  for(const g of groups.values()){
@@ -128,9 +130,9 @@ function smoke(stage){
  }
 }
 
-export function festival(stage){
+export function festival(stage,data={}){
  const before=stage.scene.children.length
- const rnd=rand(2224),road=stage.road,people=new People(stage),herd=new Herd(stage),world=stage.world,count={people:0,cows:0,places:[]}
+ const rnd=rand(2224),road=stage.road,people=new People(stage,data.bodies),herd=new Herd(stage),world=stage.world,count={people:0,cows:0,places:[]}
  for(const o of PLACES){const r=corner(stage,people,rnd,o);count.people+=r.people;count.places.push([o.s,r.spots,r.people])}
  // Cattle where the land is open, green and not too steep.
  const q=new T.Quaternion(),q2=new T.Quaternion(),Y=new T.Vector3(0,1,0),N=new T.Vector3()
@@ -141,9 +143,58 @@ export function festival(stage){
    world.normal(x,z,N,1.2);if(N.y<.9||list.some(o=>(o[0]-x)**2+(o[2]-z)**2<9))continue
    q.setFromUnitVectors(Y,N).multiply(q2.setFromAxisAngle(Y,rnd()<.6?.7+rnd():rnd()*6.28));list.push([x,y-.02,z,q.clone()]);world.mark(x,z,.85,'cow',1.4)
   }
+  ;(stage.cattleSites??=[]).push(...list)
   herd.group(list,rnd);count.cows+=list.length
  }
- smoke(stage);Object.assign(count,wild(stage,rnd))
+ smoke(stage);Object.assign(count,wild(stage,rnd,data.falls))
+ // Small hiking groups at trail crossings. Use a separate seed so a
+ // changed path cannot shift the animals, spectators or village dressings.
+ const hike=rand(12344)
+ count.hikers=0
+ for(const [s,side] of [[953,-1],[2490,1],[4340,-1],[5550,1],[7560,-1],[10520,1],[11640,-1],[12840,1],[14500,1]]){
+  const site=new Site(stage,s),p=site.p
+  if(p.tunnel)continue
+  for(let trial=0;trial<20;trial++){
+   const l=side*(11+hike()*19),f=(hike()-.5)*36,list=[]
+   for(const step of [0,1.35,2.6]){
+    const [x,z]=site.out(l,f+step),y=world.land(x,z)
+    if(!site.free(l,f+step,1.15)||Math.abs(y-p.y)>11||world.beside(x,z))break
+    world.normal(x,z,N,1.2)
+    if(N.y<.92)break
+    if(step)list.push([x,y-.025,z,Math.atan2(p.x-x,p.z-z),step>2?2:5])
+   }
+   if(list.length!==2)continue
+   people.group(list,hike);count.hikers+=list.length
+   // White/red/white hiking blaze and a yellow fingerpost.
+   const k=site.kit,y=site.ground(l,f)
+   k.box(wood(OAK),.105,2.28,.105,l,y+1,-f)
+   for(let j=0;j<3;j++)k.box(paint(j===1?[.79,.04,.025]:SNOW),.111,.083,.111,l,y+1.23+.082*j,-f)
+   k.box(paint([.97,.68,.052]),.15,.18,.76,l,y+1.92,-f-.19)
+   k.box(metal(ZINC),.13,.052,.13,l,y+2.14,-f)
+   site.done(245)
+   break
+  }
+ }
  stage.aloft=new Aloft(stage)
+ count.landmarks=landmarks(stage,Site,people,rand(1945))
+ // People on their way: a stretch of path beside the road, there and back.
+ const way=rand(4807);count.walkers=0
+ for(const s of [830,1560,2520,5640,7480,9760,10600,11700,12900,13900,14620,15520,16060,450,520,610,10850,10930,11020,15960,16130]){
+  let best=[]
+  for(let trial=0;trial<14&&best.length<14;trial++){
+   const side=trial&1?1:-1,path=[];let l=9+way()*16,f0=(way()-.5)*50,lean=(way()-.5)*.5,last=null
+   for(let i=0;i<24;i++){
+    const o=road.at(s+f0+i*5,{});if(o.tunnel)break
+    l=Math.max(7.5,l+lean+(way()-.5)*.8);const L=side*(o.width+l),x=o.x-o.sn*L,z=o.z+o.c*L,y=world.land(x,z)
+    if(y<-1e3||world.hit(x,z,1)||world.beside(x,z)&&Math.abs(road.locate(x,z,o.s,{}).lateral)<o.width+6||last&&(Math.abs(y-last)>2||world.hit((x+path.at(-1)[0])/2,(z+path.at(-1)[2])/2,.8)))break
+    world.normal(x,z,N,1.2);if(N.y<.8)break
+    path.push([x,y,z]);last=y
+   }
+   if(path.length>best.length)best=path
+  }
+  if(best.length<5)continue
+  const n=1+(way()*3|0);people.walk(best,n,way);count.walkers+=n
+ }
+ stage.fauna=new Fauna(stage,data.beasts);count.fauna=stage.fauna.count
  stage.festivity=count;stage.festive.roots=stage.scene.children.slice(before)
 }

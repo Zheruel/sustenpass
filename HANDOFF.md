@@ -16,13 +16,16 @@ Everything is in `src/play/`. `main.js` builds the world, creates `Game` and run
 | `folk.js` | People and cows are never hit. `guard` brakes and turns early, `keep` has the last word. |
 | `jingle.js` | Three small sounds: a best, the push, the tape. Through `audio.bus`. |
 | `tape.js` | Last 20 minutes at 40 Hz. `tape.read(t, actor)` fills a `Vehicle`-shaped object. |
-| `film.js`, `land.js` | Camera director. Reads terrain from meshes with `userData.land`, trees from `forest.bin`, bushes from `brush.bin`, walls from the road table. If tree or plant sizes change in `forest.js` or `verge.js`, change them in `land.js` too. |
-| `photo.js` | Renders many samples through `stage.render` and adds them up. |
+| `film.js`, `land.js` | Camera director. Reads terrain from meshes with `userData.land`, trees from `forest.bin`, bushes from `brush.bin`, walls from the road table. If tree or plant sizes change in `forest.js` or `verge.js`, change them in `land.js` too. Kinds of shot: scene, road, tele, hill, heli, drone, track, board. The cut is timed so that the car reaches the next viewpoint; at the best moment the film slows down (`shot.slow`, `Film.pace`). |
+| `scenes.js` | 29 chosen viewpoints. After moving road, trees or houses run `node tools/scenes.mjs dist` (`--write` stores the new windows). `node tools/scout.mjs out dist` looks for new ones and draws them. |
+| `photo.js` | Renders 96 to 440 exposures through `stage.render` with `stage.plate` set; the optics add them up as light. |
 | `wander.js`, `arrival.js` | The slow camera around the parked car, and the card at both ends of the road. |
 | `rehearse.js` | Draws one of every material behind the title, so nothing compiles while driving. |
 | `hearing.js` | The only link to the sound engine: listener in the car and at the cameras, the crowd, silence in menus, cuts, jumps and hidden tabs. |
 | `touch.js` | Left thumb steers, Go and Brake on the right. `inputs.source` says `keys`, `pad` or `touch`. |
 | `src/fit.js` | How many pixels the game draws. See below. |
+
+Film and photos set `stage.lens`, see phase 11 in `LIGHT.md`. Check the cameras with a dev server on port 5185: `node tools/framing.mjs` (is the car in the picture) and `node tools/clear.mjs` (does anything stand in the way).
 
 Light, effects and paint: see `LIGHT.md`.
 
@@ -42,7 +45,7 @@ Things I rely on. Please keep them, or tell the director:
 
 `node tools/framing.mjs [seconds] [seeds] [0|1|all]` drives the road, projects the car through every film shot and counts shots where it is cropped, tiny or behind a rail. Restart the dev server after editing `tools/people.js`: Vite does not watch `tools/`.
 
-The wheel in the cockpit shows the true angle. `Hands` in `camera.js` only limits how fast it gets there (about 720° a second), because a key moves the rack at up to 2200° a second.
+The wheel in the cockpit shows the true angle. `Hands` in `play/camera.js` only limits how fast it gets there (about 720° a second), because a key moves the rack at up to 2200° a second.
 
 After changes to the road, its edges or `dynamics.js`, run `node tools/line.mjs`. It rewrites `public/data/pace.bin`.
 
@@ -67,8 +70,5 @@ The page opens on the parked car at 300 m, silent, with the title. The first tou
 
 Light and car:
 1. Drift smoke hides the car for as long as the slide lasts. It should stay behind and beside it.
-2. `car.js` still takes the car's shadow from `rival.bin` (2.6 MB, 1 of its bodies). `optical.js` still asks for `stage.rivals`.
-
-Sound: `voices.js`, and the rival voices in `engine.js`, are not called any more.
 
 World: `encounters.js` still has the models of bus, cyclist and plough. Only `cow` and `bicycle` are used.

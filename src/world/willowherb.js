@@ -104,7 +104,7 @@ export const herbVertex=`
   gl_Position=vec4(3.,3.,3.,1.);
   if(!plot(p,m)||m.g<.123)return;
   vec3 base=vec3(p.x,origin.y+m.r-.017,p.y);
-  float rnd=fract(root.z+.91*offset.w),d=distance(base,cameraPosition)*grass;
+  float rnd=fract(root.z+.91*offset.w),d=distance(base,(cameraPosition+lodShift))*grass;
   if(d>=ring.w||base.y>2210.)return;
   float hill=smoothstep(1340.,1940.,base.y);
   // Colonies occupy rough ground in drifts, with bare lanes in between.
@@ -118,7 +118,7 @@ export const herbVertex=`
   vec3 v=position*h;
   float turn=root.w+offset.w*6.283185;
   mat2 rotate=mat2(cos(turn),sin(turn),-sin(turn),cos(turn));
-  v.xz=rotate*v.xz+(breeze(p,t).xy*.24+vec2(m.b,m.a)*.17)*v.y*v.y;
+  v.xz=rotate*v.xz+((breeze(p,t).xy+wake(p)*1.3)*.24+vec2(m.b,m.a)*.17)*v.y*v.y;
   v.xz+=carFront.xz*v.y*trampled*.64;
   v.y*=1.-.92*trampled;
   vec3 at=base+v;

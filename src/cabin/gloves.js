@@ -4,6 +4,7 @@ import * as T from 'three'
 import {Kit,tau,sides,plus,cross,normalize} from '../model.js'
 import {add,mult} from '../graphics.js'
 import {mix,smooth,clamp} from '../route.js'
+import {Spring} from '../spring.js'
 import {times,cubic,fillets,mould,bezier,edgePath,linePatch,mirror,rounded} from '../coach/curves.js'
 import {SUEDE,HIDE,VINYL,SATIN,PIANO,THREAD,PILE,KNURLED,BUTTON,PRINT,MX,PERF,TWILL,FABRIC,BRIGHT,
   anthracite,black,deep,hide,matte,fabric,gunmetal,steel,light,accent,thread,silver,warm,stitchGrey,
@@ -11,8 +12,8 @@ import {SUEDE,HIDE,VINYL,SATIN,PIANO,THREAD,PILE,KNURLED,BUTTON,PRINT,MX,PERF,TW
 import {print} from './legends.js'
 import {hub,columnAngle} from './rim.js'
 
-const navy=[.115,.131,.15],wool=[.143,.156,.178],racing=[.095,.346,.711],braid=[.163,.473,.861]
-const edge=[.329,.346,.363],palm=[.226,.236,.253],lightPad=[.715,.72,.707]
+const navy=[.115,.131,.15],wool=[.143,.156,.178],racing=[.082,.286,.578],braid=[.163,.473,.861]
+const edge=[.329,.346,.363],palm=[.186,.193,.205],lightPad=[.715,.72,.707]
 const seam=[.349,.352,.354],foam=[.151,.159,.178]
 const wrist=[183,-33,85]
 function finger(kit,s,path,r,thumb=false){
@@ -31,9 +32,12 @@ function finger(kit,s,path,r,thumb=false){
    return add(add(center[i],l,radius(u)*Math.cos(off)*k),v,radius(u)*Math.sin(off)*k)
  }
  const shade=thumb?[.244,.253,.269]:palm
- kit.patch(SUEDE,shade,17,8,(u,v)=>inner(u,1.63+2.9*v,1.044))
+ // The fingers close round the back of the rim, the thumb round its front:
+ // what grips lies on opposite sides.
+ const flip=thumb?Math.PI:0
+ kit.patch(SUEDE,shade,17,8,(u,v)=>inner(u,1.63+flip+2.9*v,1.044))
  for(const t of [1.32,4.52]){
-    kit.tube(FABRIC,thumb?edge:foam,times(17,u=>inner(u,t,1.02)),.75,4)
+    kit.tube(FABRIC,thumb?edge:foam,times(17,u=>inner(u,t+flip,1.02)),.75,4)
  }
  if(thumb){
     stitch(kit,edge,times(17,u=>inner(u,.93,1.013)),.66,3.8)
@@ -100,13 +104,18 @@ function glove(s){
  }
  for(const t of [.16,.068,-.028])kit.tube(FABRIC,foam,times(16,u=>at(-4+26*u,t,.9)),.8,4)
  const pad=(u,v)=>{
-    const a=6.283*u,w=1+.8*Math.sin(v*Math.PI)
-    const center=bezier([178,8,43],[166,20,44],[153,28,39],[146,33,33],v)
-    return m(add(center,[Math.cos(a)*9.6*w,Math.sin(a)*8.2*w,-Math.cos(a)*5.4*w]))
+    const a=6.283*u,w=1.25+.65*Math.sin(v*Math.PI)
+    // Closed at both ends, or a dark opening shows at the root of the thumb.
+    const center=bezier([187,-4,24],[177,12,37],[164,24,41],[151,31,37],v),shut=Math.sqrt(Math.max(0,1-(2*v-1)**6))
+    return m(add(center,[Math.cos(a)*9.6*w*shut,Math.sin(a)*8.2*w*shut,-Math.cos(a)*5.4*w*shut]))
  }
  kit.patch(FABRIC,navy,18,14,pad)
  finger(kit,s,[[171,6,47],[157,22,44.7],[145,36,36],[136,46,24],[129,54,10],[126,56,-2],[124,54,-7]],12.9,true)
- kit.ellipsoid(FABRIC,navy,m(wrist),[28.42,32.47,28.46],19,11)
+ // Elastic knit bridges glove and sleeve, in rings that follow the forearm.
+ kit.patch(FABRIC,navy,26,30,(u,v)=>{
+   const a=u*tau,p=(v-.5)*Math.PI,ring=1+.030*Math.sin(v*78)*Math.cos(p)
+   return m([wrist[0]+30.4*ring*Math.cos(a)*Math.cos(p),wrist[1]+33.8*ring*Math.sin(a)*Math.cos(p)-4*Math.sin(p),wrist[2]+34*Math.sin(p)])
+ })
  kit.tube(FABRIC,matte,times(24,u=>at(70,u,1.83)),2.29,6)
  return kit
 }
@@ -125,10 +134,15 @@ function sleeve(upper){
    return [r*outer,r*up,285*v]
  }
  kit.patch(FABRIC,[.128,.134,.15],48,34,(u,v)=>at(u,v))
- for(const q of [.125,.625]){
+ // Local x is the hinge of the elbow, the one line of the sleeve that a bend
+ // does not stretch. The stripe runs along it and on over the joint.
+ for(const q of [0,.5]){
    const stripe=(u,v,d)=>at(q+(u-.5)*4/48,v,d)
    kit.patch(FABRIC,[.097,.267,.52],4,34,(u,v)=>stripe(u,v,1.15))
    kit.tube(FABRIC,lightPad,times(34,v=>stripe(.9,v,2.2)),1.68,6)
+   const e=q?-1:1,over=(w,l,d=0)=>[e*Math.sqrt((47.6+d)**2-w*w-l*l),e*w,upper?285-l:l]
+   kit.patch(FABRIC,[.097,.267,.52],6,8,(u,v)=>over((u-.5)*23,(upper?1-v:v)*25))
+   kit.tube(FABRIC,lightPad,times(9,v=>over(9.4,v*25,.9)),1.68,6)
  }
  for(const j of [0,1])kit.patch(FABRIC,navy,48,2,(u,v)=>plus([0,0,285*j],at(u,j),v))
  if(!upper){
@@ -145,19 +159,38 @@ function sleeve(upper){
    kit.patch(FABRIC,lightPad,34,2,(u,v)=>f(1.948+.135*v,.86)(u))
    kit.tube(FABRIC,black,times(34,f(1.05,.47)),1.37,5)
    kit.tube(FABRIC,foam,times(34,f(5,.22)),1.28,5)
-   for(const a of [2.67,2.83,3.8,4.03])kit.tube(FABRIC,foam,times(34,f(a,1)),.97,4)
+   for(const a of [2.67,2.83,3.8,4.03])kit.tube(FABRIC,foam,times(34,f(a,.15)),.97,4)
  }
  return kit
 }
-const basis=new T.Vector3(0,0,1)
-function segment(mesh,a,b){
+const side=new T.Vector3(),frame=new T.Matrix4()
+function segment(mesh,a,b,hinge){
  const direction=b.clone().sub(a)
  const d=direction.length()
  mesh.position.copy(a)
  mesh.scale.set(1,1,d/.285)
- mesh.quaternion.setFromUnitVectors(basis,direction.normalize())
+ direction.normalize();side.crossVectors(direction,hinge).normalize()
+ mesh.quaternion.setFromRotationMatrix(frame.makeBasis(hinge,side,direction))
 }
 const v=(x,y,z)=>new T.Vector3(x*.001,y*.001,z*.001)
+// Arms weigh something. The elbow keeps still for a moment when the car jumps,
+// swings out in a bend and comes back; on a long straight the hands sink a
+// little on the rim. Metres and radians, clamped to what a tight grip allows.
+function limbs(){
+ const lift=new Spring(2.7,.38),sway=new Spring(2.1,.45),surge=new Spring(2.4,.5),rest=new Spring(.9,1)
+ const still={up:0,out:0,fore:0,low:0,breath:0};let then=NaN,calm=0,pose=still
+ return (angle,c)=>{
+   const dt=c.time-then;then=c.time
+   // Drawn time runs ahead of the physics and may step back a hair.
+   if(dt<=0&&dt>-.05)return pose
+   if(!(dt>0&&dt<.25)){for(const s of [lift,sway,surge,rest])s.set(0);lift.set(c.bob||0);calm=0;return pose=still}
+   const quiet=Math.abs(angle)<.09&&Math.abs(c.ay)<1.4&&Math.abs(c.ax)<3&&Math.abs(c.u)<34&&(c.shift?.age??9)>.8
+   calm=quiet?calm+dt:0
+   return pose={up:clamp((lift.to(c.bob||0,dt)-(c.bob||0))*1.5,-.022,.022),
+     out:clamp(-sway.to(clamp(c.ay,-14,14),dt)*.0021,-.024,.024),fore:clamp(-surge.to(clamp(c.ax,-13,10),dt)*.0017,-.018,.018),
+     low:rest.to(calm>3?1:0,dt),breath:Math.sin(c.time*1.55)}
+ }
+}
 export function arms(parent,material){
  const pivot=group(parent,'grip axis',hub,[columnAngle,0,0])
  const controls=sides.map(s=>{
@@ -169,10 +202,12 @@ export function arms(parent,material){
    const elbow=attach(()=>{
      const bent=new Kit()
      bent.ellipsoid(FABRIC,navy,[0,0,0],[46.5,46,47],20,13)
+     // Where the two stripes meet, a round patch closes the corner.
+     for(const e of [-1,1])bent.patch(FABRIC,[.097,.267,.52],16,4,(u,v)=>{const q=11.5*v,w=q*Math.cos(tau*u)*e,l=q*Math.sin(tau*u);return [e*Math.sqrt(47.5*47.5-q*q),w,l]})
      return bent
    },arm,material,'elbow')
    const joint=v(s*wrist[0],wrist[1],wrist[2])
-   return ({angle,shift},c)=>{
+   return ({angle,shift},c,life)=>{
       // Slide the relaxed hand before its wrist crosses the dial. Regrip
       // on the next quadrant while the opposite palm is carrying the load.
       const magnitude=Math.abs(angle),lifting=angle*s>0
@@ -185,32 +220,43 @@ export function arms(parent,material){
       const q=follow-pull*(reach+.24)+push*(lifting?1.23:1.51)-unwind*(lifting?.819:1.07)
       const lift=Math.sin(Math.PI*pull)+Math.sin(Math.PI*push)
       const click=Math.max(0,s*shift)*(1-smooth(.62,1.3,magnitude))
-      turn.rotation.z=Math.sign(angle)*q
+      turn.rotation.z=Math.sign(angle)*q-s*life.low*.15*(1-smooth(.09,.3,magnitude))
       gloveMesh.position.x=s*(.008*lift-.007*click)
       gloveMesh.position.z=.017*lift-.011*click
       gloveMesh.position.y=.008*click
       const bend=smooth(.63,1.56,q)*(lifting?1:-.42)
-      gloveMesh.rotation.x=.718*bend-.048*click
-      gloveMesh.rotation.y=s*(.12*lift-.055*click)
+      // Brace through the lower palm on the brakes. The loaded arm
+      // tightens before the inside hand slides across the rim.
+      const brace=smooth(1,11,-c.ax)*(1-lift)
+      const tension=smooth(1,10,-s*c.ay)*(1-lift)
+      gloveMesh.position.z-=.0028*brace
+      gloveMesh.rotation.x=.718*bend-.048*click-.029*brace
+      gloveMesh.rotation.y=s*(.12*lift-.055*click+.024*tension)
       gloveMesh.rotation.z=s*.064*lift
       gloveMesh.position.y-=.004*bend
+      gloveMesh.rotation.x+=.010*life.breath*life.low-.05*life.low+life.up*1.1
+      gloveMesh.rotation.y+=life.out*.9
       const end=joint.clone().applyQuaternion(gloveMesh.quaternion).add(gloveMesh.position).applyQuaternion(turn.quaternion).applyQuaternion(pivot.quaternion).add(pivot.position)
-      const shoulder=v(-343+170*s-1.54*c.ay,806+.83*c.ax,197+1.65*c.ax-34*smooth(.91,1.81,q))
+      const shoulder=v(-343+170*s-1.54*c.ay+900*life.out*.4,806+.83*c.ax+500*life.up+1.6*life.breath,197+1.65*c.ax-34*smooth(.91,1.81,q))
       const dir=end.clone().sub(shoulder)
       const length=dir.length()
       dir.normalize()
-      const aim=v(s*(294+260*smooth(.54,1.13,q)),-392,-138)
+      const aim=v(s*(294+260*smooth(.54,1.13,q)+28*tension),-392+32*brace,-138)
       aim.addScaledVector(dir,-aim.dot(dir)).normalize()
       const upperL=.304,lowerL=.272
       const along=(length*length+upperL*upperL-lowerL*lowerL)/Math.max(.15,length*2)
       const h=Math.sqrt(Math.max(.0005,upperL*upperL-along*along))
       const jointPos=shoulder.clone().addScaledVector(dir,along).addScaledVector(aim,h)
+      // Only the elbow is free: wrist and shoulder hold it.
+      jointPos.x+=life.out;jointPos.y+=life.up-.012*life.low;jointPos.z+=life.fore
       jointPos.y=Math.min(.666,jointPos.y)
       elbow.position.copy(jointPos)
-      segment(upper,shoulder,jointPos)
-      segment(lower,jointPos,end)
+      const hinge=jointPos.clone().sub(shoulder).cross(end.clone().sub(jointPos)).normalize()
+      segment(upper,shoulder,jointPos,hinge)
+      segment(lower,jointPos,end,hinge);elbow.quaternion.copy(lower.quaternion)
    }
  })
- return (angle,c)=>{for(const turn of controls)turn(angle,c)}
+ const life=limbs()
+ return (wheel,c)=>{const l=life(wheel.angle,c);for(const turn of controls)turn(wheel,c,l)}
 }
 

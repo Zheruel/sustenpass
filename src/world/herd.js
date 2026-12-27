@@ -162,7 +162,7 @@ export class Herd{
   this.groups.push(group);this.stage.scene.add(root)
  }
  update(){
-  const p=this.stage.camera.position,zoom=this.stage.camera.fov<25?2:1
+  const p=this.stage.eye,zoom=this.stage.camera.fov<25?2:1
   for(const g of this.groups){
     const d=g.center.distanceTo(p)
     g.root.visible=d<1100;g.shadow.visible=d<465

@@ -87,7 +87,7 @@ export function frontWing(body,glass,s){
  // polished return rounds the two corners and runs along the rear edge.
  for(const i of sides){
    // The polished foot fades into the black shell under the top lip.
-   const facet=(u,v)=>steel.map(q=>q*(.15+.62*(1-smooth(.10,.82,u))*(1-.64*v)))
+   const facet=(u,v)=>steel.map(q=>q*(.05+.06*(1-smooth(.10,.82,u))*(1-.64*v)))
    body.patch(METAL,facet,19,16,(u,v)=>casing(.75+i*(.099+.18*u),.031+.954*v,.86))
  }
  const lip=(u,v,d=0)=>{
@@ -119,7 +119,7 @@ export function frontWing(body,glass,s){
    return add(c,[x*(38.8-7.5*y*y)*r,y*27.3*r,h])
  }
  for(const [a,b,z0,z1,col,kind]of [[1.25,1.23,63,4,deep,BLACK],[1.23,1.14,4,-2,graphite,BLACK],
-   [1.14,1.098,-2,-6,deep,BLACK],[1.098,1.042,-6,-8,silver,METAL],[1.042,1,-8,-4,ink,BLACK]]){
+   [1.14,1.098,-2,-6,deep,BLACK],[1.098,1.042,-6,-8,graphite,METAL],[1.042,1,-8,-4,ink,BLACK]]){
    body.patch(kind,col,56,1,(u,v)=>project(u,mix(a,b,v),mix(z0,z1,v)))
  }
  body.patch(42,[.86,.91,.98],56,12,(u,v)=>project(u,v,-24+19*v*v))
@@ -129,7 +129,7 @@ export function frontWing(body,glass,s){
  body.patch(43,graphite,18,4,visor,(u,v)=>[23*u,12*v])
  body.tube(ALLOY,steel,times(20,u=>visor(u,1)),2.2,7)
  body.patch(BLACK,black,18,3,(u,v)=>add(c,[(u-.5)*65,-37-24*v,-5-34*v]))
- body.patch(METAL,[.571,.568,.516],8,3,(u,v)=>add(c,[(u-.5)*(21-14*v),-38-16*v,-8-27*v+3*(2*u-1)**2]))
+ body.patch(METAL,[.142,.146,.152],8,3,(u,v)=>add(c,[(u-.5)*(21-14*v),-38-16*v,-8-27*v+3*(2*u-1)**2]))
  // Four circular DRL modules in the dark surround. Each light has
  // a bright lens, a stepped reflector and an annular isolation gap.
  for(const left of sides)for(const up of sides){

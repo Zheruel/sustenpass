@@ -4,6 +4,15 @@ import {FlatSix,idleState} from '../src/engine.js'
 import {driverSound} from '../src/sound-state.js'
 import {Pilot} from '../src/pilot.js'
 import {Road,STRIDE,smooth} from '../src/route.js'
+import {pcmBank,extendedBank,decodeField} from './sound-decode.mjs'
+let core,field
+global.window={
+ sustenGT3(index,data){core=pcmBank(index,data)},
+ sustenField(index,data){field=decodeField(index,data)}
+}
+await import('../public/sound/gt3.js')
+const extra=await extendedBank()
+await import('../public/sound/field.js')
 const sr=48000
 const output=process.env.MIX||'reports'
 mkdirSync(output,{recursive:true})
@@ -26,6 +35,7 @@ function wave(file,a,b){
 function render(name,duration,source){
  if(subset.length&&!subset.includes(name))return
  const engine=new FlatSix(sr),p=idleState(),size=duration*sr,a=new Float32Array(size),b=new Float32Array(size)
+ engine.install(core);engine.install(extra);engine.field(field)
  const ts=performance.now(),s=[]
  for(let i=0;i<size;i+=800){
    const t=i/sr

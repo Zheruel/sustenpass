@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {basicVertex} from '../graphics.js'
 import {clamp,smooth} from '../route.js'
+import {closure} from './roadcrew.js'
 
 // What breaks beside the road, and what flies away from it. The physics in
 // physics/edges.js decides; this file bends the rail that is drawn, takes the
@@ -64,7 +65,7 @@ class Piece{
 }
 export class Wreck{
  constructor(stage){
-  this.stage=stage;this.road=stage.road;this.queue=[];this.saved=new Map();this.touched=new Map();this.pieces=[];this.moved=new Map();this.p={}
+  this.stage=stage;this.road=stage.road;this.queue=[];this.saved=new Map();this.touched=new Map();this.pieces=[];this.moved=new Map();this.p={};this.closed=[]
   ;(stage.alive||=[]).push(dt=>this.update(dt))
   // One of everything for the first picture, so that no crash has to wait.
   const g=rubble(.1,.1,.1),show=[0,1,6,7,9,10].map(j=>{const m=new T.Mesh(g,moving(stage.solids[j]));m.visible=false;stage.scene.add(m);return m})
@@ -106,6 +107,50 @@ export class Wreck{
   }
   const t=this.touched.get(side)||[1e9,-1];this.touched.set(side,[Math.min(t[0],from),Math.max(t[1],to)])
  }
+ /** Damage from an earlier visit: the pieces are cleared away, what was
+  * knocked over still lies there, and the road crew has closed the gap. */
+ found(){
+  const {edges}=this
+  for(const side of [-1,1]){
+   const a=edges.age[side]
+   for(let i=0;i<a.length;i++)if(a[i]){let j=i;while(a[j])j++;this.shape(side,i,j);i=j}
+  }
+  this.close()
+  for(const [o,{at:m}] of edges.fallen){
+   if(m.part){this.moved.set(o,m);for(const part of m.part){this.hide(part,true);const s=this.save(part);if(s)s.gone=true}}
+   else if(m.mesh){
+    const q=m.mesh,home=[q.position.clone(),q.quaternion.clone()];this.moved.set(o,m);q.geometry.boundingBox||q.geometry.computeBoundingBox();const s=q.geometry.boundingBox.getSize(v3()),turn=fract(m.x*7.3+m.z*3.1)*6.28
+    q.quaternion.premultiply(dq.setFromAxisAngle(a.set(Math.cos(turn),0,Math.sin(turn)),1.5));q.position.y+=Math.min(s.x,s.z)*.5;q.updateMatrixWorld(true)
+    const piece=new Piece(q,[.1,.1,.1],q.position.clone(),v3(),v3(),0);piece.home=home;piece.asleep=true;piece.born=-1e8;this.pieces.push(piece)
+   }
+  }
+ }
+ /** Trestles in every gap that is older than the run before. */
+ close(){
+  const {age,gone}=this.edges
+  for(const side of [-1,1]){
+   const a=age[side],g=gone[side]
+   for(let i=0;i<g.length;i++)if(g[i]&&a[i]>1){
+    let j=i;while(g[j]&&a[j]>1)j++
+    if(!this.closed.some(q=>q.side===side&&q.a<j&&q.b>i)){this.clear(i,j);this.closed.push({side,a:i,b:j,...closure(this.stage,side,i,j)})}
+    i=j
+   }
+  }
+ }
+ clear(from,to){const p=this.road.at((from+to)/2),r=(to-from)/2+14;this.pieces=this.pieces.filter(q=>q.home||Math.hypot(q.p.x-p.x,q.p.z-p.z)>r||(this.drop(q),false))}
+ reopen(test){this.closed=this.closed.filter(q=>!test(q)||(q.remove(),false))}
+ heal({runs,marks}){
+  for(const [side,from,to] of runs){
+   this.shape(side,from,to);this.reopen(q=>q.side===side&&q.a<=to&&q.b>=from)
+   this.clear(from,to)
+  }
+  for(const o of marks){
+   const m=this.moved.get(o);if(!m)continue
+   for(const part of m.part||[]){this.hide(part,false);const s=this.save(part);if(s)s.gone=false}
+   if(m.mesh)this.pieces=this.pieces.filter(q=>q.root!==m.mesh||(this.drop(q),false))
+   this.moved.delete(o)
+  }
+ }
  /** Loose copies of parts of the landscape, as one body. */
  body(parts,v,w){
   const box=new T.Box3(),at=v3(),root=new T.Group()
@@ -134,7 +179,12 @@ export class Wreck{
  fall(e,out,up){return v3().set(e.vx*(.35+.4*R())+out[0]*(1+2*R()),up*(.4+R()),e.vz*(.35+.4*R())+out[1]*(1+2*R()))}
  on(e){
   const {stage,road}=this,fx=stage.fx,log=this.edges.log;this.now=log.at(-1)?.t??0
+  if(e.type==='keep'){for(const q of this.pieces)q.born=-1e8;return}
+  if(e.type==='found')return this.found()
+  if(e.type==='heal')return this.heal(e)
+  if(e.type==='crew')return this.close()
   if(e.type==='back'){
+   if(e.t<-1e8)this.reopen(()=>true)
    for(const [side,[a,b]] of this.touched)this.shape(side,a,b)
    if(e.t<-1e8)this.touched.clear()
    this.pieces=this.pieces.filter(q=>q.born<=e.t||(this.drop(q),false))

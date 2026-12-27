@@ -52,7 +52,7 @@ await test(async page=>{
  const r=x=>+x.toFixed(2),free=rows.filter(q=>q.n>12)
  for(const q of free){q.cut=r(q.cut/q.n);q.x=r(q.x/q.n);q.fence=r(q.fence/q.n);q.small=r(q.small/q.n);q.big=r(q.big);q.secs=r(q.n/20);q.cutMax=r(q.cutMax);q.wmin=r(q.wmin);q.wmax=r(q.wmax)}
  const table={}
- for(const kind of ['road','tele','hill','heli','track','board']){const k=free.filter(q=>q.kind===kind);if(k.length)table[kind]={shots:k.length,cropped:k.filter(q=>q.kind!=='board'&&q.big>.3).length,fenced:k.filter(q=>q.fence>.3).length,tiny:k.filter(q=>q.small>.4).length,width:r(k.reduce((a,q)=>a+(q.wmin+q.wmax)/2,0)/k.length),longest:Math.max(...k.map(q=>q.secs))}}
+ for(const kind of ['scene','road','tele','hill','heli','drone','track','board']){const k=free.filter(q=>q.kind===kind);if(k.length)table[kind]={shots:k.length,cropped:k.filter(q=>q.kind!=='board'&&q.big>.3).length,fenced:k.filter(q=>q.fence>.3).length,tiny:k.filter(q=>q.small>.4).length,width:r(k.reduce((a,q)=>a+(q.wmin+q.wmax)/2,0)/k.length),longest:Math.max(...k.map(q=>q.secs))}}
  console.table(table)
  fs.writeFileSync('reports/framing-'+part+'.json',JSON.stringify(free))
  console.log(free.filter(q=>q.kind!=='board'&&(q.big>.3||q.fence>.3||q.small>.4)).slice(0,14).map(q=>[q.kind,q.ride,'s'+q.s,'crop '+q.big+'s','fence '+q.fence,'small '+q.small,'w '+q.wmin+'-'+q.wmax,q.secs+'s'].join('  ')).join('\n'))

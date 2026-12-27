@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {binary} from '../assets.js'
 import {SKY,SHADE,PAD,WIDE,TALL} from './sky.js'
+import * as probes from '../world/probes.js'
 
 /** The atmosphere, computed instead of painted: small molecules scatter blue
  * light, dust and moisture scatter white light forwards, ozone takes a little
@@ -9,7 +10,11 @@ import {SKY,SHADE,PAD,WIDE,TALL} from './sky.js'
  * back, and up to which height the air there lies in shadow (tools/air.py).
  * Both lie in the free corner of the cloud map, so no shader needs another
  * texture unit. */
-const LW=256,LH=128,MW=440,MH=352,X0=SHADE+3*PAD,Y0=SKY+PAD,Y1=Y0+LH+PAD
+const LW=256,LH=128,MW=440,MH=352,X0=SHADE+3*PAD,Y0=SKY+PAD,Y1=Y0+LH+PAD,X1=X0+MW+PAD
+if(X1+probes.PW>WIDE||Y0+probes.PH>TALL)throw Error('No room for the probes beside the sky')
+export const probeLight=probes.probeLight(X1,Y0,WIDE,TALL)
+/** Heights of the eye the clear sky is computed for. */
+const FROM=[1150,2350]
 const f=x=>x.toFixed(1)
 export const skyView=`
   uniform vec3 skyTint,sunTint,airHaze,airSun,glowTint;
@@ -75,9 +80,9 @@ export const skyView=`
     if(dist>420.&&airLayer.y==0.){
       vec3 middle=from+view*min(dist*.56,3100.);
       float pocket=smoothstep(-48.,120.,landAt(middle.xz).a-middle.y);
-      large+=pocket*.000027*min(3700.,dist-420.)*(1.-smoothstep(1500.,2350.,middle.y));
+      large+=pocket*.000045*min(3700.,dist-420.)*(1.-smoothstep(1500.,2350.,middle.y));
     }
-    vec3 tau=small+large*1.08,pass=exp(-tau);
+    vec3 tau=small+large*1.12,pass=exp(-tau);
     float g=1.58-1.5*mu;
     float ahead=.62*.109/(g*sqrt(g))+.38*.25;
     vec3 beam=airSun*airSun*lit,all=airHaze*airHaze;
@@ -120,31 +125,35 @@ const often=model+`
    if(g){vec3 x=p+d*len,u=normalize(x);L+=T0*reach(u*(RG+2.),s)*max(0.,dot(u,s))*.3/PI;}
    two+=L/64.;again+=F/64.;
   }
-  gl_FragColor=vec4(two/(1.-min(again,.95)),1.);
+  gl_FragColor=vec4(sqrt(two/(1.-min(again,.95))),1.);
  }`
 const clear=model+`
  uniform sampler2D many;
- uniform vec2 low;uniform float power;uniform vec3 filter_,lowFilter;
+ uniform vec2 low;uniform float power,high;uniform vec3 filter_,lowFilter;
  void main(){
   vec2 q=(gl_FragCoord.xy-.5)/vec2(${f(LW-1)},${f(LH-1)});q*=q;
   float el=q.y*1.5707963,a=q.x*PI;
-  vec3 d=vec3(cos(el)*cos(a),sin(el),cos(el)*sin(a)),s=vec3(low.x,low.y,0.),p=vec3(0.,RG+1800.,0.);
+  vec3 d=vec3(cos(el)*cos(a),sin(el),cos(el)*sin(a)),s=vec3(low.x,low.y,0.),p=vec3(0.,RG+high,0.);
   float len=hit(p,d,RT),mu=dot(d,s),pr=.0596831*(1.+mu*mu),g=.76,k=1.+g*g-2.*g*mu,pm=.0795775*(1.-g*g)/(k*sqrt(k));
   vec3 L=vec3(0.),T0=vec3(1.);
   for(int i=0;i<48;i++){
    float t0=len*pow(float(i)/48.,2.),t1=len*pow(float(i+1)/48.,2.),dt=t1-t0;
    vec3 x=p+d*(t0+t1)*.5,r,e;float m;float h=length(x)-RG;matter(h,r,m,e);
-   vec3 sunny=reach(x,s),psi=texture2D(many,vec2(dot(normalize(x),s)*.5+.5,sqrt(clamp(h/60000.,0.,1.)))).rgb;
+   vec3 sunny=reach(x,s),psi=texture2D(many,vec2(dot(normalize(x),s)*.5+.5,sqrt(clamp(h/60000.,0.,1.)))).rgb;psi*=psi;
    vec3 S=sunny*(r*pr+m*pm)+psi*(r+m),st=exp(-e*dt);
    L+=T0*S*(1.-st)/max(e,vec3(1e-12));T0*=st;
   }
   gl_FragColor=vec4(sqrt(max(L*power*mix(lowFilter,filter_,smoothstep(.02,.42,d.y+.10*(1.-d.x)*.5)),0.)),1.);
  }`
 const stamp=`
- uniform sampler2D skyA,skyB,mapA,mapB;uniform float blend;
+ uniform sampler2D skyA,skyB,upA,upB,mapA,mapB,giA,giB;uniform float blend,climb;
  void main(){
+  if(gl_FragCoord.x>${f(X1-PAD/2)}){
+   ivec2 c=clamp(ivec2(gl_FragCoord.xy)-ivec2(${X1},${Y0}),ivec2(0),ivec2(${probes.PW-1},${probes.PH-1}));
+   gl_FragColor=mix(texelFetch(giA,c,0),texelFetch(giB,c,0),blend);return;
+  }
   vec2 p=gl_FragCoord.xy-vec2(${f(X0)},${f(Y0)});
-  if(p.y<${f(LH+PAD/2)}){vec2 q=clamp(p,vec2(.5),vec2(${f(LW-.5)},${f(LH-.5)}))/vec2(${f(LW)},${f(LH)});gl_FragColor=vec4(mix(texture2D(skyA,q).rgb,texture2D(skyB,q).rgb,blend),1.);return;}
+  if(p.y<${f(LH+PAD/2)}){vec2 q=clamp(p,vec2(.5),vec2(${f(LW-.5)},${f(LH-.5)}))/vec2(${f(LW)},${f(LH)});gl_FragColor=vec4(mix(mix(texture2D(skyA,q).rgb,texture2D(upA,q).rgb,climb),mix(texture2D(skyB,q).rgb,texture2D(upB,q).rgb,climb),blend),1.);return;}
   p.y-=${f(LH+PAD)};vec2 q=clamp(p,vec2(.5),vec2(${f(MW-.5)},${f(MH-.5)}))/vec2(${f(MW)},${f(MH)});
   gl_FragColor=mix(texture2D(mapA,q),texture2D(mapB,q),blend);
  }`
@@ -163,25 +172,29 @@ export async function landMap(name){
 export class Air{
  constructor(stage){
   this.stage=stage;this.camera=new T.OrthographicCamera();this.skies={}
-  this.u={mie:{value:4},many:{value:null},low:{value:new T.Vector2()},power:{value:6},filter_:{value:new T.Vector3(1,1,1)},lowFilter:{value:new T.Vector3(1,1,1)}}
+  this.u={high:{value:1800},mie:{value:4},many:{value:null},low:{value:new T.Vector2()},power:{value:6},filter_:{value:new T.Vector3(1,1,1)},lowFilter:{value:new T.Vector3(1,1,1)}}
   this.often=pass(often,this.u);this.clear=pass(clear,this.u)
-  this.s={skyA:{value:null},skyB:{value:null},mapA:{value:null},mapB:{value:null},blend:{value:0}}
+  this.s={skyA:{value:null},skyB:{value:null},upA:{value:null},upB:{value:null},climb:{value:0},mapA:{value:null},mapB:{value:null},giA:{value:null},giB:{value:null},blend:{value:0}}
   this.stamp_=pass(stamp,this.s)
  }
- target(w,h){return new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false,minFilter:T.LinearFilter})}
+ target(w,h){return new T.WebGLRenderTarget(w,h,{type:this.stage.optics.hdr?T.HalfFloatType:T.UnsignedByteType,depthBuffer:false,minFilter:T.LinearFilter})}
  draw(mesh,to){const r=this.stage.renderer,was=r.getRenderTarget(),auto=r.autoClear;r.autoClear=false;r.setRenderTarget(to);r.render(mesh,this.camera);r.setRenderTarget(was);r.autoClear=auto}
- /** The clear sky of a time of day. Twelve milliseconds, once. */
+ /** The clear sky of a time of day, seen from the bottom of the valley and
+  * from above the pass. Most of the dust lies between the two, so the road
+  * climbs out of a milky sky into a deep blue one. */
  sky(name,m){
-  if(this.skies[name])return this.skies[name].texture
-  const {u}=this,up=Math.sin(m.height*Math.PI/180),many=this.target(32,32),to=this.target(LW,LH)
+  if(this.skies[name])return this.skies[name].map(t=>t.texture)
+  const {u}=this,up=Math.sin(m.height*Math.PI/180),many=this.target(32,32),to=FROM.map(()=>this.target(LW,LH))
   u.mie.value=m.mie;u.low.value.set(Math.sqrt(1-up*up),up);u.power.value=m.power;u.filter_.value.set(...(m.filter||[1,1,1]));u.lowFilter.value.set(...(m.low||m.filter||[1,1,1]))
-  this.draw(this.often,many);u.many.value=many.texture;this.draw(this.clear,to);many.dispose()
-  this.skies[name]=to;return to.texture
+  this.draw(this.often,many);u.many.value=many.texture;FROM.forEach((h,i)=>{u.high.value=h;this.draw(this.clear,to[i])});many.dispose()
+  this.skies[name]=to;return to.map(t=>t.texture)
  }
  /** From one time of day to another, 0 to 1. */
- set(a,b,blend){Object.assign(this,{ready:true});const {s}=this;s.skyA.value=a.sky;s.mapA.value=a.map;s.skyB.value=b.sky;s.mapB.value=b.map;s.blend.value=blend}
+ set(a,b,blend){Object.assign(this,{ready:true});const {s}=this;[s.skyA.value,s.upA.value]=a.sky;s.mapA.value=a.map;[s.skyB.value,s.upB.value]=b.sky;s.mapB.value=b.map;s.giA.value=a.probes;s.giB.value=b.probes;s.blend.value=blend;this.evening=a.evening+(b.evening-a.evening)*blend}
  stamp(target){
   if(!this.ready)return
-  target.viewport.set(0,0,WIDE,TALL);target.scissor.set(X0-PAD/2,Y0-PAD/2,MW+PAD,TALL-Y0+PAD/2);this.draw(this.stamp_,target)
+  this.s.climb.value=Math.max(0,Math.min(1,(this.stage.camera.position.y-FROM[0])/(FROM[1]-FROM[0])))
+  target.viewport.set(0,0,WIDE,TALL);target.scissor.set(X0-PAD/2,Y0-PAD/2,WIDE-X0+PAD/2,TALL-Y0+PAD/2);this.draw(this.stamp_,target)
+  this.stage.banks_?.stamp(target)
  }
 }

@@ -177,7 +177,7 @@ const fragment=`
  varying float plantHeight;
  void main(){
   vec3 eye=cameraPosition-vP;
-  float d=length(eye);
+  float away=length(eye),d=length(eye+lodShift);
   vec3 n=normalize(vN);
   n*=dot(eye,n)<0.?-1.:1.;
   float vis=shadeAt(vP,n);
@@ -200,7 +200,7 @@ const fragment=`
   vec3 light=lit(c,n,vis,occlusion);
   float back=sat(dot(-sun,n));
   light+=c*sunTone()*vis*(.31+.183*petal)*back*occlusion;
-  gl_FragColor=vec4(fogged(light,vP,d),1.);
+  gl_FragColor=vec4(fogged(light,vP,away),1.);
  }`
 
 // The same boxes are seen by the road camera and by two shadow cascades.
@@ -244,7 +244,7 @@ export function windowFlowers(stage,plants){
  scene.onBeforeRender=function(renderer,scene,camera,target){
   before.call(this,renderer,scene,camera,target)
   if(!(camera.layers.mask&3))return
-  const eye=stage.camera.position
+  const eye=stage.eye
   matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
   frustum.setFromProjectionMatrix(matrix,camera.coordinateSystem,camera.reversedDepth)
   for(const p of plants){

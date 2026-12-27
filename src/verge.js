@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {common,vec,Batch,shader} from './graphics.js'
 import {grainy} from './world/land.js'
+import {wake} from './world/wind.js'
 
 /** Points are sorted into local tiles against the quantized terrain mesh.
  * Positions have 1/256 m resolution and one extra word for scale and species. */
@@ -31,10 +32,10 @@ export function cluster(stage,m,points,x,y,z,range,padding=2.5,parent=stage.scen
  stage.chunk(m,vec().copy(mid).add(m.position),radius,range)
 }
 
-const herbVertex=`
+const herbVertex=wake+`
+ uniform vec3 lodShift;
   attribute vec4 location;
-  uniform float t,velocity;
-  uniform vec3 carPos,carFront;
+  uniform float t,grass;
   varying vec2 tex;
   varying vec3 vP;
   varying vec4 pigment;
@@ -47,7 +48,7 @@ const herbVertex=`
   void main(){
     vec3 centre=modelMatrix[3].xyz+location.xyz*(1./256.);
     vec3 view=cameraPosition-centre;
-    float dist=length(view);
+    float dist=length(view+lodShift)*grass;
     float plant=floor(location.w*(1./256.));
     float size=mod(location.w,256.);
     float k=hash(location.xy);
@@ -85,9 +86,7 @@ const herbVertex=`
     float top=position.y;
     float phase=.71*centre.x+.38*centre.z;
     float sway=sin(t*1.35+phase+r*.61)+.37*sin(phase*3.1-t*2.35);
-    vec2 gap=centre.xz-carPos.xz;
-    float wake=(1.-smoothstep(1.,6.4,length(gap+carFront.xz*2.8)))*smoothstep(7.,32.,velocity);
-    vec2 impulse=(gap*.048+carFront.xz*.19)*wake;
+    vec2 impulse=wake(centre.xz)*.34;
     float scale=.43+.57*life;
     vec2 local=position.x*axis*radius*scale;
     #ifdef SWARD
@@ -142,6 +141,9 @@ const herbFragment=grainy+`
    base=mix(base,tintMeadow,scatter*.37);
    base+=vec3(.02,.03,.014)*(.298+.702*pigment.a);
    vec3 rgb=base*ao*tint;
+   // Under closed crowns little sky is left: a fern is as dark as its bank.
+   float wood=textureLod(canopy,(vP.xz+vec2(4608.,2304.))/vec2(7680.,3072.),0.).g;
+   rgb*=mix(1.,.50,smoothstep(.08,.5,wood)*(1.-.55*light));
    rgb=mix(rgb,vec3(rgb.g)*vec3(.873,.933,.561),.138);
    rgb+=sunLight(vec3(.076,.097,.043))*light*glow*pigment.a;
    gl_FragColor=vec4(fogged(rgb,vP,fade.y),visibility);
@@ -212,6 +214,7 @@ function alpineFlowers(stage){
  }
  const base=b.geom()
  const mat=new T.ShaderMaterial({uniforms:stage.u,side:T.DoubleSide,vertexShader:`
+ uniform vec3 lodShift;
   attribute vec4 location;
   attribute vec3 color;
   uniform float t;
@@ -219,7 +222,7 @@ function alpineFlowers(stage){
   void main(){
    vec3 root=modelMatrix[3].xyz+location.xyz/256.;
    float k=mod(floor(location.w/256.),3.);
-   float scale=(.65+mod(location.w,256.)*.004)*(1.-smoothstep(17.,31.,length(cameraPosition-root)));
+   float scale=(.65+mod(location.w,256.)*.004)*(1.-smoothstep(17.,31.,length((cameraPosition+lodShift)-root)));
    vec3 p=position;
    if(k<.5){p.y+=max(0.,p.y-.27)*1.3;p.xz*=.73;}
    p.x+=p.y*p.y*sin(t*2.1+dot(root.xz,vec2(.65,.39)))*.29;

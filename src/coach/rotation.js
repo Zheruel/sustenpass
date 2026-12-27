@@ -29,33 +29,36 @@ const shutterFragment=common+`
  varying vec2 bounds;
  varying vec3 world,norm,point;
  varying float thickness;
- uniform float width,weight;
+ uniform float width,weight,exposureSeconds;
  uniform vec3 rim;
  uniform samplerCube panorama;
  const float period=2.*PI/5.;
- float cdf(float x,float w){return smoothstep(-w,w,x);}
- float coverage(float p,float w,float inner,float outer){
-   return cdf(p-inner,w)-cdf(p-outer,w)+cdf(p+outer,w)-cdf(p+inner,w);
+ // Signed angular area from the centre of one pair of spokes. Count
+ // complete pitches before evaluating the two edges of the last pair.
+ float area(float a,float i,float o){
+   float count=floor(a/period+.5);
+   float phase=a-count*period;
+   return 2.*count*(o-i)+sign(phase)*clamp(abs(phase)-i,0.,o-i);
  }
  float swept(float a,float w,float i,float o){
-   return coverage(a,w,i,o)+coverage(a-period,w,i,o)+coverage(a+period,w,i,o);
+   return (area(a+w,i,o)-area(a-w,i,o))/(2.*w);
  }
  void main(){
-    float phase=mod(atan(point.z,point.y)+.5*period,period)-.5*period;
-    float w=clamp(width*.83,.014,.72);
+    float phase=atan(point.z,point.y);
+    // Differentiate the local position to avoid a seam at +/- pi.
+    vec2 tangent=vec2(-point.z,point.y)/dot(point.yz,point.yz);
+    float footprint=length(vec2(dot(tangent,dFdx(point.yz)),dot(tangent,dFdy(point.yz))));
+    float w=max(.5*width*exposureSeconds,max(.002,.5*footprint));
     vec3 n=normalize(norm);
     vec3 v=normalize(cameraPosition-world);
     if(dot(n,v)<0.)n=-n;
     float grazing=1.-sat(dot(v,n));
     float inner=max(0.,bounds.x-thickness-.004);
     float outer=min(.5*period,bounds.y+thickness+.004);
-    // When the shutter covers a complete pitch, use the actual open
-    // area. In particular a visible caliper must not dim with speed.
-    float full=smoothstep(.33,.79,width);
-    float alpha=mix(swept(phase,w,inner,outer),2.*(outer-inner)/period,full);
+    float alpha=swept(phase,w,inner,outer);
     if(alpha<.005)discard;
     float chamfer=min(.0022/length(point.yz),outer-inner);
-    float bright=mix(swept(phase,w,outer-chamfer,outer),2.*chamfer/period,full);
+    float bright=swept(phase,w,outer-chamfer,outer);
     vec3 ray=reflect(-v,n);
     vec3 refl=textureLod(panorama,ray,3.2).rgb;
     refl=mix(vec3(dot(refl,vec3(.3,.6,.1))),refl,.35);

@@ -1,4 +1,4 @@
-import spectator from '../sound/festival.js'
+import {marmot} from './whistle.js'
 import {Ear} from '../ear.js'
 import {clamp} from '../route.js'
 
@@ -9,9 +9,22 @@ export class Hearing{
     const {audio}=game
     this.g=game;this.audio=audio;this.ear=new Ear(audio);this.desk=null;this.open=new Set()
     this.group=null;this.nextCrowd=0
-    const raw=atob(spectator),pcm=new Int16Array(raw.length/2-22)
-    for(let i=0;i<pcm.length;i++)pcm[i]=raw.charCodeAt(44+i*2)|(raw.charCodeAt(45+i*2)<<8)
-    this.crowd=Float32Array.from(pcm,x=>x/32768)
+    this.calls=[];this.call=0
+    if(audio.context&&globalThis.Worker){
+      const code=`const make=${marmot};for(let i=0;i<5;i++){
+        const data=make(null,1,false);postMessage(data,[data.buffer])
+      }`
+      const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+      try{
+        const worker=new Worker(url)
+        worker.onmessage=e=>{
+          const b=audio.context.createBuffer(1,e.data.length,24000)
+          b.copyToChannel(e.data,0);this.calls.push(b)
+          if(this.calls.length===5)worker.terminate()
+        }
+        worker.onerror=e=>{e.preventDefault();worker.terminate()}
+      }catch{}finally{URL.revokeObjectURL(url)}
+    }
     this.heard=null;this.started=false;this.far=null;this.loud=this.set=1
   }
   /** 0 to 1. Works on the common input, so it holds for everything. */
@@ -28,13 +41,19 @@ export class Hearing{
     setTimeout(()=>f.disconnect(),sec*1000+250)
   }
   /** Nothing from the road may outlive the moment it belongs to. */
-  hush(sec=.12){for(const f of [...this.open])this.fade(f,sec);this.desk=null}
+  hush(sec=.12){for(const f of [...this.open])this.fade(f,sec);this.desk=null;this.group=null;this.g.jingle?.hush();this.audio.params.epoch=(this.audio.params.epoch||0)+1}
   /** car: anything shaped like the vehicle. at: where the microphone stands,
    * or null for the driver. dt: seconds of driving, not of watching. */
   update(car,view,dt,paused,{at=null,cut=false,rate=1,flow=0}={}){
     const {audio}=this,h=this.heard?.of===car?this.heard:this.heard=Object.assign(Object.create(car),{of:car})
+    if(cut||paused&&!this.paused){
+      for(const f of this.open)this.fade(f,.024)
+      this.desk=this.group=null;this.g.jingle?.hush()
+    }
+    this.paused=paused
     if(audio.enabled&&this.g.stage.world&&car.path&&
        (cut||h.facing!==car.direction||Math.hypot(car.x-h.probeX,car.z-h.probeZ)>3)){
+      habitat(this.g.stage,car,h)
       h.facing=car.direction;h.probeX=car.x;h.probeZ=car.z
       h.returnL=reflector(this.g.stage.world,car,-car.direction)
       h.returnR=reflector(this.g.stage.world,car,car.direction)
@@ -43,7 +62,15 @@ export class Hearing{
     h.jolt=Math.max(car.jolt||0,(car.seam||0)*.55)
     this.ear.update(at,dt,cut);audio.rate=clamp(rate,.25,1);audio.flow=clamp(flow,0,1)
     if(audio.enabled&&this.set!==this.loud){this.set=this.loud;this.volume(this.loud)}
-    const water=this.g.road.water[car.s|0]/255
+    const water=Math.max((this.g.road.water[car.s|0]||0)/255,h.stream||0)
+    const log=car.edges?.log,event=log?.[log.length-1]
+    if(event!==this.event){
+      if(event?.at&&this.log===log&&!paused&&!cut){
+        h.prop=event.at.kind;h.knocked=(h.knocked||0)+1
+      }
+      this.event=event
+    }
+    this.log=log
     if(audio.enabled&&!this.started&&!paused){
       this.started=true
       // The first key is usually the throttle, and the car has left before
@@ -56,21 +83,40 @@ export class Hearing{
   cheer(x,z,power=1){
     const c=this.g.c,ctx=this.audio.context
     if(!this.audio.enabled||!ctx)return
-    if(!this.sample){
-      this.sample=ctx.createBuffer(1,this.crowd.length,16000)
-      this.sample.copyToChannel(this.crowd,0)
-    }
+    if(!this.audio.crowd)return
     const source=ctx.createBufferSource(),gain=ctx.createGain(),pan=ctx.createStereoPanner()
-    source.buffer=this.sample
+    source.buffer=this.audio.crowd
     const soft=power<.2,side=Math.random()<.5?-1:1
     const out=this.desk||=this.fader()
-    source.connect(gain).connect(pan).connect(out)
-    const group={x:x+Math.cos(c.yaw)*7-side*6*Math.sin(c.yaw),z:z+Math.sin(c.yaw)*7+side*6*Math.cos(c.yaw),power,source,pan,gain,rate:(soft?.57:.94)+.16*Math.random()}
+    gain.connect(pan).connect(out)
+    const group={x:x+Math.cos(c.yaw)*7-side*6*Math.sin(c.yaw),z:z+Math.sin(c.yaw)*7+side*6*Math.cos(c.yaw),power,source,pan,gain,rate:(soft?.87:.94)+.13*Math.random()}
     if(this.group)this.group.gain.gain.setTargetAtTime(0,ctx.currentTime,.085)
     this.group=group
     source.onended=()=>{if(this.group===group)this.group=null;pan.disconnect()}
-    gain.gain.value=0;source.start()
+    gain.gain.value=0
+    const at=ctx.currentTime,env=ctx.createGain()
+    source.connect(env).connect(gain)
+    env.gain.setValueAtTime(0,at);env.gain.linearRampToValueAtTime(1,at+.08)
+    env.gain.setTargetAtTime(0,at+1.65,.24)
+    source.start(at,Math.random()*2.68);source.stop(at+3.45)
     this.nextCrowd=ctx.currentTime+3.6+Math.random()*2.9
+  }
+  whistle(x,z,near=1){
+    const ctx=this.audio.context,c=this.g.c;if(!this.audio.enabled||ctx?.state!=='running')return
+    const dx=x-c.x,dz=z-c.z,d=Math.hypot(dx,dz,2),pan=ctx.createStereoPanner(),source=ctx.createBufferSource()
+    pan.pan.value=clamp((dz*Math.cos(c.yaw)-dx*Math.sin(c.yaw))/d,-1,1)*.85
+    const inside=this.g.mode===2
+    const calls=this.audio.marmots||this.calls
+    if(!calls.length)return
+    const gain=ctx.createGain(),air=ctx.createBiquadFilter()
+    source.buffer=calls[this.call++%calls.length]
+    source.playbackRate.value=.965+.058*Math.random()
+    gain.gain.value=clamp(near,0,1)*(inside?.31:1)*(calls===this.calls?1:.054)
+    air.frequency.value=(inside?4700:7400)+near*3200
+    source.connect(air).connect(gain).connect(pan)
+    pan.connect(this.desk||=this.fader())
+    source.onended=()=>{source.disconnect();pan.disconnect()}
+    source.start()
   }
   audience(c,view,paused){
     const t=this.audio.context.currentTime
@@ -109,4 +155,31 @@ export function reflector(world,c,side){
    prev=d;last=y
  }
  return 80
+}
+
+// Probe on the reflector cadence, using the positions accepted by the world.
+function habitat(stage,c,h){
+ const co=Math.cos(c.yaw),sn=Math.sin(c.yaw)
+ h.herd=h.stream=h.falls=h.waterPan=h.herdPan=0
+ for(const a of stage.cattleSites||[]){
+   const x=a[0]-c.x,z=a[2]-c.z,d=x*x+z*z+(a[1]-c.y)**2
+   if(d>14400)continue
+   const power=(1-d/14400)*30/Math.sqrt(600+d)
+   if(power>h.herd){h.herd=power;h.herdPan=(co*z-sn*x)/Math.sqrt(d+4)}
+ }
+ for(const a of stage.fallSites||[]){
+   const x=a[0]-c.x,z=a[2]-c.z,d=x*x+z*z+(a[3]-c.y)**2
+   if(d>90000)continue
+   const power=(1-d/90000)*62/Math.sqrt(3900+d)
+   if(power>h.falls){h.falls=power;h.waterPan=(co*z-sn*x)/Math.sqrt(d+4)}
+ }
+ for(const course of stage.world.streams?.courses||[]){
+   const step=Math.max(1,Math.round(5/course.step))
+   for(let i=0;i<course.rows;i+=step){
+     const a=course.points[i],x=a.x-c.x,z=a.z-c.z,d=x*x+z*z+(a.y-c.y)**2
+     if(d>4900)continue
+     const power=(1-d/4900)*12/Math.sqrt(144+d)
+     if(power>h.stream){h.stream=power;if(power>h.falls)h.waterPan=(co*z-sn*x)/Math.sqrt(d+4)}
+   }
+ }
 }

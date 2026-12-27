@@ -4,8 +4,10 @@ import {readScans,treeRoots} from './world/outcrops.js'
 import {rockVisibility} from './world/visibleRocks.js'
 import {groups} from './verge.js'
 import {grainy} from './world/land.js'
+import {crags} from './world/crags.js'
 
 const stoneV=`
+  uniform vec3 lodShift;
   #ifdef STREAM
   attribute float waterline;
   varying float vWash;
@@ -14,7 +16,7 @@ const stoneV=`
   varying vec3 vC,vP,vN;
   void main(){
     vec3 o=instanceMatrix[3].xyz;
-    float d=distance(o,cameraPosition);
+    float d=distance(o,(cameraPosition+lodShift));
     float sz=length(instanceMatrix[0].xyz);
     float range=sz<.27?62.:min(510.,123.+sz*133.);
     #ifdef BANK_SCREE
@@ -104,6 +106,7 @@ function geometry([v,i]){
 }
 export function scree(stage,data){
  const register=rockVisibility(stage)
+ crags(stage,data.crags,register);delete data.crags
  const scans=readScans(data.outcrops)
  treeRoots(stage,new Float32Array(data.forest),scans)
  const split=shader(stage.u,stoneF,stoneV,{defines:{FRACTURE:1}})
@@ -111,7 +114,7 @@ export function scree(stage,data){
  stage.outcropCount=0
  const stone=shader(stage.u,stoneF,stoneV)
  const rockTypes=data.stones.map(types=>types.map(geometry))
- streamStones(stage,rockTypes,shader(stage.u,stoneF,stoneV,{defines:{STREAM:1}}))
+ streamStones(stage,rockTypes,shader(stage.u,stoneF,stoneV,{defines:{STREAM:1}}),register)
  bankScree(stage,rockTypes,shader(stage.u,stoneF,stoneV,{defines:{BANK_SCREE:1}}),register)
  const rng=rand(5556773)
  const m=new T.Matrix4(),v=vec(),q=new T.Quaternion(),e=new T.Euler(),k=vec()
@@ -224,9 +227,9 @@ function bankScree(stage,types,material,register){
 
 // Reuse the scanned rock meshes. Their placement and water marks come
 // from the obstacles in the flow solve, including the stones in the wash.
-function streamStones(stage,types,material){
+function streamStones(stage,types,material,register){
  const random=rand(821735),spin=new T.Quaternion(),tilt=new T.Euler()
- const at=vec(),scale=vec(),levels=[]
+ const at=vec(),scale=vec()
  for(const {points,stones,step} of stage.world.streams.courses){
    const groups=new Map()
    for(let j=0;j<stones.byteLength;j+=12){
@@ -265,20 +268,12 @@ function streamStones(stage,types,material){
      const mesh=new T.InstancedMesh(g,material,list.length)
      list.forEach((m,i)=>mesh.setMatrixAt(i,m))
      mesh.computeBoundingSphere()
-     if(lod===1){
-       mesh.layers.enable(1)
-       levels.push([mesh,g,shape(types[type][2])])
-     }
+     if(lod===1)mesh.layers.enable(1)
+     register(mesh,lod===1?shape(types[type][2]):null,27)
      mesh.matrixAutoUpdate=false
      stage.chunk(mesh,mesh.boundingSphere.center,mesh.boundingSphere.radius,lod===1?144:67)
      stage.scene.add(mesh)
    }
  }
- ;(stage.alive||=[]).push(()=>{
-   for(const [mesh,near,far] of levels){
-     if(!mesh.visible)continue
-     const {center,radius}=mesh.boundingSphere
-     mesh.geometry=stage.camera.position.distanceToSquared(center)<(radius+27)**2?near:far
-   }
- })
+
 }

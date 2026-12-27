@@ -3,7 +3,7 @@ import {mkdtemp,rm,mkdir} from 'node:fs/promises'
 import {rmSync} from 'node:fs'
 import path from 'node:path'
 let exitTimer
-export async function test(run,{url=process.env.CAR_URL||'http://127.0.0.1:5185/',warm=900,flags=[],frameSelector=null,setup=null,viewport={width:1920,height:1080,deviceScaleFactor:1}}={}){
+export async function test(run,{url=process.env.CAR_URL||'http://127.0.0.1:5185/',warm=900,flags=[],frameSelector=null,setup=null,quiet=false,lasting=false,viewport={width:1920,height:1080,deviceScaleFactor:1}}={}){
  // A suite can open several browsers in sequence. Never let the cleanup
  // timeout from the previous case terminate the next one during startup.
  clearTimeout(exitTimer)
@@ -29,7 +29,9 @@ export async function test(run,{url=process.env.CAR_URL||'http://127.0.0.1:5185/
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
   const frame=frameSelector?await (await page.waitForSelector(frameSelector)).contentFrame():page
   await Promise.race([fatal,frame.waitForFunction(()=>window.susten||document.body.textContent.includes('Loading failed'),{timeout:100000})])
-  console.log('READY',Date.now()-start,await frame.evaluate(()=>{
+  // Every crash of a check meets an unbroken road, unless it asks otherwise.
+  if(!lasting)await frame.evaluate(()=>{if(window.susten?.game)susten.game.lasting=false})
+  if(!quiet)console.log('READY',Date.now()-start,await frame.evaluate(()=>{
    const c=document.querySelector('canvas'),gl=c.getContext('webgl2')
    return [c.width,c.height,gl.getParameter(gl.DEPTH_BITS),gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL),document.querySelector('#load').textContent.trim().slice(0,100)]
   }))

@@ -11,7 +11,7 @@ import {shootsOf,stems} from '../../src/world/planting.js'
 import {willowherb} from '../../src/world/willowherb.js'
 import {yardGround} from '../yardGround.mjs'
 import {approaches} from '../../src/world/approaches.js'
-import {batter,fieldstone,stoneCharts,wingStones,mortar} from '../../src/fieldstone.js'
+import {batter,fieldstone,wallWings,wingStones,mortar} from '../../src/fieldstone.js'
 import {Batch,face,rand,pos} from '../../src/graphics.js'
 import {facade,roofs} from '../../src/joinery.js'
 import {pelargonium,plantBox,windowFlowers} from '../../src/windowFlowers.js'
@@ -188,52 +188,38 @@ test('café tables and seats leave a walk from the stairs to the hotel entrance'
  }
 })
 
-test('near stonework and all the wing walls fit the distant relief map',()=>{
+test('stonework stays in its own metre and every wing wall meets its wall',()=>{
  const route=new Road(road.data,[])
  route.setOpenings(JSON.parse(read('junctions.json')))
- const charts=stoneCharts(route)
- const webp=readFileSync(new URL('../../public/art/facing.webp',import.meta.url))
- assert.equal(webp.toString('ascii',12,16),'VP8X')
- assert.equal(webp.readUIntLE(24,3)+1,charts.w)
- assert.equal(webp.readUIntLE(27,3)+1,charts.h)
- let count=0,returns=0,drains=0,expected=0
- for(const tile of charts.tiles){
-   const {s,side}=tile,k=side>0?'rh':'lh'
-   const shell=new Batch(),bed=new Batch()
-   for(const wing of tile.returns){
-     wingStones(shell,bed,wing)
-     returns++
-   }
-   for(let j=s;j<s+8&&j<route.end;j++){
-     const p=route.at(j),q=route.at(j+1)
-     if(boundary(route,j,side)!==3||p.tunnel||q.tunnel)continue
-     const end=boundary(route,j+1,side)!==3
-     for(const dir of [-1,1]){
-       if(dir>0?!end:boundary(route,j-1,side)===3)continue
-       const at=dir>0?q:p
-       const wing=charts.wing(at.s,side,dir)
-       const corner=wing.at(wing.start+(dir>0?0:3))
-       const a=pos(at,side*(at.width+.47+batter(p[k])),p[k])
-       const b=pos(corner,side*(corner.width+.47+batter(corner.height)),corner.height)
-       assert.ok(a.every((v,i)=>Math.abs(v-b[i])<.0001))
-       expected++
-     }
-     fieldstone(shell,route,p,q,side,p[k],end?p[k]:q[k])
-     mortar(bed,p,q,side,p[k],end?p[k]:q[k])
-     count++
-   }
-   for(const batch of [shell,bed]){
-     assert.ok(batch.p.every(Number.isFinite)&&batch.n.every(Number.isFinite))
-     assert.ok(batch.indices.every(i=>i>=0&&i*3<batch.p.length))
-     for(let j=0;j<batch.uv.length;j+=2){
-       const x=batch.uv[j]-s,y=(1+batch.uv[j+1])*charts.scale
-       if(x<-.5||x>8.5||y<0||y>=tile.h)assert.fail('stone outside its chart at '+s)
-       if(batch.color[j/2*3]===.021)drains++
-     }
+ const wings=wallWings(route)
+ let count=0,returns=0,drains=0
+ const sound=(batch,from,to)=>{
+   assert.ok(batch.p.every(Number.isFinite)&&batch.n.every(Number.isFinite))
+   assert.ok(batch.indices.every(i=>i>=0&&i*3<batch.p.length))
+   for(let j=0;j<batch.uv.length;j+=2){
+     if(batch.uv[j]<from-.7||batch.uv[j]>to+.7||batch.uv[j+1]<-1)assert.fail('stone astray at '+from)
+     if(batch.color[j/2*3]===.021)drains++
    }
  }
- assert.equal(returns,expected)
- assert.ok(count>3000&&returns>150&&drains>400)
+ for(const side of [-1,1])for(let j=0;j<route.end;j++){
+   const k=side>0?'rh':'lh',p=route.at(j),q=route.at(j+1)
+   if(boundary(route,j,side)!==3||p.tunnel||q.tunnel)continue
+   const shell=new Batch(),bed=new Batch(),end=boundary(route,j+1,side)!==3
+   fieldstone(shell,route,p,q,side,p[k],end?p[k]:q[k])
+   mortar(bed,p,q,side,p[k],end?p[k]:q[k])
+   sound(shell,j,j+1);sound(bed,j,j+1);count++
+   for(const dir of [-1,1]){
+     if(dir>0?!end:boundary(route,j-1,side)===3)continue
+     const at=dir>0?q:p,wing=wings(at.s,side,dir)
+     const corner=wing.at(wing.start+(dir>0?0:3))
+     const a=pos(at,side*(at.width+.47+batter(p[k])),p[k])
+     const b=pos(corner,side*(corner.width+.47+batter(corner.height)),corner.height)
+     assert.ok(a.every((v,i)=>Math.abs(v-b[i])<.0001))
+     const stones=new Batch(),mortar_=new Batch();wingStones(stones,mortar_,wing)
+     sound(stones,wing.start,wing.start+3);returns++
+   }
+ }
+ assert.ok(count>3000&&returns>150&&drains>400,[count,returns,drains]+'')
 })
 
 test('the tracks through the masonry cuts have no steps at the shoulder',()=>{
@@ -702,6 +688,7 @@ test('a louvre rotates with the shutter and stays inside its frame on both faces
 
 test('the flower boxes are culled for each eye and shadow pass independently',()=>{
  const stage={scene:new Scene(),u:{},camera:new PerspectiveCamera(65,1,.05,110)}
+ stage.eye=stage.camera.position
  const b=new Batch()
  for(const z of [-3,4,36,82])plantBox(b,[-.5,0,z],[.5,0,z],.342,paint)
  const visible=(angle,layer)=>{
@@ -846,6 +833,7 @@ test('willowherb buds sit above the open flowers on every stem',()=>{
 
 test('grazing cattle keep their joints at every detail level, including the shadow pass',()=>{
  const stage={scene:new Scene(),cutouts:new Scene(),u:{},camera:new PerspectiveCamera()}
+ stage.eye=stage.camera.position
  const herd=new Herd(stage)
  herd.group([[0,0,0,new Quaternion()],[55,0,0,new Quaternion()]],rand(2))
  const {near,mid,far,shadow}=herd.groups[0]
