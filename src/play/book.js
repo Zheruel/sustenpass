@@ -5,7 +5,6 @@ import {LINE,ASSIST,SOUND,DAMAGE} from './game.js'
 import {clock,DISPLAY} from './hud.js'
 import {store} from './store.js'
 
-const UPSCALE=['Auto','Quality','Off']
 const TABS=['Road','Garage','Settings']
 /** The pause. The road with your best times, the garage and the settings, on
  * the left; the car stays in the picture. One list of buttons per page, so
@@ -60,6 +59,10 @@ export class Book{
       [k('X')+'Photo',()=>g.open('photo')]
     ]
   }
+  care(act){
+    const fx=this.g.stage.fx,n=fx.grime,state=n<.09?'Clean':n<.25?'Dusty':n<.5?'Road dirt':'Filthy'
+    return `<section><h3>Dirt<span>${state}</span></h3><div><button data-a="${act(()=>fx.wash())}">Wash the car</button></div></section>`
+  }
   settings(){
     const {g}=this,o=g.options,c=g.c
     return [
@@ -70,12 +73,6 @@ export class Book{
       ['Map and dial',DISPLAY[o.display|0],()=>{g.cycle('display',DISPLAY);g.display()}],
       ['Camera motion',o.steady?'Reduced':'Full',()=>{o.steady=!o.steady;g.remember()}],
       ['Sound',SOUND[o.sound|0],()=>{o.sound=((o.sound|0)+1)%3;g.hearing.loud=[1,.35,0][o.sound];g.remember()}],
-      ...g.stage.optics.hdr?[['Upscaling',UPSCALE[o.upscale],()=>{
-        g.cycle('upscale',UPSCALE)
-        g.stage.fit.upscale=o.upscale;g.stage.fit.window()
-      }]]:[],
-      // Only a fast screen has a choice to make.
-      ...g.stage.fit.rate>99?[['Picture',o.smooth?'Smoother':'Sharper',()=>{o.smooth=!o.smooth;g.remember();g.stage.fit.prefer(o.smooth)}]]:[],
       ['Start from zero',this.sure?'Press again to erase everything':'',()=>{
         if(!this.sure){this.sure=true;return}
         this.sure=false;const keep=g.options;store.clear();g.options=keep;g.forget()
@@ -94,7 +91,7 @@ export class Book{
     }else if(tab===1){
       const w=g.garage,put=(kind,v)=>()=>{w.put(kind,v);if(kind==='light')g.mood(v,.8);else g.wear()}
       const part=(title,kind,round)=>{const now=CHOICES[kind].find(u=>u.value===w[kind]);return `<section class="${round?'dots':''}"><h3>${title}<span>${round&&now?now.name:''}</span></h3><div>${CHOICES[kind].map(u=>`<button data-a="${act(put(kind,u.value))}" class="${u===now?'on':''}" ${round?`style="--c:${u.hex}" aria-label="${u.name}" title="${u.name}"`:''}>${round?'<i></i>':u.name}</button>`).join('')}</div></section>`}
-      body=part('Paint','paint',true)+part('Wheels','rims',true)+part('Plate','plate')+part('Light','light')
+      body=part('Paint','paint',true)+part('Wheels','rims',true)+part('Plate','plate')+part('Light','light')+this.care(act)
     }else body=`<div class="rows">${this.settings().map(a=>`<button data-a="${act(a[2])}"><span>${a[0]}</span><b>${a[1]}</b></button>`).join('')}</div>${store.saved?'':'<p class="best">This browser does not let the page remember. Everything lasts until you close it.</p>'}`
     if(!this.ui){
       this.ui=document.createElement('div');this.ui.id='book';document.getElementById('panel').append(this.ui)

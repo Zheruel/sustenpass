@@ -29,7 +29,7 @@ export function reflections(stage){
  const rear=new T.WebGLRenderTarget(1152,432,{minFilter:T.LinearFilter,magFilter:T.LinearFilter})
  const camera=new T.PerspectiveCamera(rearLens.angle,rearLens.aspect,.62,11500)
  const eye=mirrorView(0)
- camera.layers.set(2);camera.layers.enable(3) // and other cars, see rivals.js
+ camera.layers.set(2);camera.layers.enable(3) // and the animals, see world/wild.js
  const last=vec(1e6,0,0),lastSun=vec(),look=vec()
  const age=new Uint16Array(6),lastDirection=vec()
  let wasInside=false,counter=0,dirty=0,lastDraw=-10,drawWindow
@@ -62,11 +62,17 @@ export function reflections(stage){
    const gap=probe.position.distanceToSquared(last)
    const light=stage.u.sunTint.value,direction=stage.u.sun.value
    const reset=gap>260||!direction.equals(lastDirection)
-   const pressure=stage.thrift||stage.fit.late>.08||stage.fit.bad>0
-   const beat=cockpit?(pressure?6:4):Math.abs(c.u)>12?(pressure?2:1):3
+   const moving=Math.abs(c.r||0)>.22||gap>2.25
+   // Budget probe faces in real time. At 120–240 Hz the body travels
+   // only centimetres per frame. Prioritise fast turns and camera cuts.
+   const hz=stage.fit.hold?60:stage.fit.rate
+   const pressure=stage.thrift||stage.fit.late>.06||stage.fit.bad>0||hz>90&&!moving
+   const period=cockpit?(pressure?6:4):moving&&!stage.thrift?1:Math.abs(c.u)>12?2:3
+   const beat=Math.max(period,Math.round(hz/(cockpit?18:moving?80:40)))
+   const mirrorBeat=Math.max(pressure?2:1,Math.round(hz/60))
    if(gap>.03||lastSun.distanceToSquared(light)>.0001)dirty=63
    // Leave space for an expensive static shadow update, at most one frame.
-   const busy=!stage.thrift&&stage.shadowCache?.age===0
+   const busy=stage.thrift<2&&stage.shadowCache?.age===0
    const elapsed=counter-lastDraw
    if(reset||elapsed>=beat&&(!busy||elapsed>beat)&&(dirty||elapsed>=32)){
     if(!dirty)dirty=63
@@ -93,7 +99,7 @@ export function reflections(stage){
    uniforms.hasRear.value=cockpit?1:0
    // Build the rear-window meshes and compile the mirror pass behind the
    // loading screen. A first switch at speed must not pay that cost.
-   if(!drawWindow||cockpit&&(reset||!wasInside||!pressure||counter%2===0)){
+   if(!drawWindow||cockpit&&(reset||!wasInside||counter%mirrorBeat===0)){
      // Virtual eye on the far side of the glass. Move and roll it with
      // the sprung body, keeping the aperture fixed relative to the wing.
      const pose=stage.body.matrixWorld

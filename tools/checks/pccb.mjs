@@ -119,12 +119,15 @@ test('one locked wheel does not stop or blur a different wheel',()=>{
  const all=[-1,1].flatMap(s=>[wheel(group,mat,true,s),wheel(group,mat,false,s)])
  const c={steer:0,steerRear:0,axleMotion:[1,2,3,4],axleSpeeds:[34,-30,0,4]}
  for(const apply of all)apply(c)
+ c.wheels=[{fz:5846,fy:-2923},{fz:0,fy:0},{fz:4481,fy:0},{fz:4481,fy:4481}]
+ for(const apply of all)apply(c)
  const [lf,lr,rf,rr]=group.children
  for(const [index,hub] of [lf,rf,lr,rr].entries()){
   const [rim,brake]=hub.children
   const speed=Math.abs(c.axleSpeeds[index])
   assert.ok(Math.abs(rim.rotation.x+c.axleMotion[index]-(index<2?.047:-.034))<1e-8)
   assert.equal(brake.rotation.x,0)
+  assert.deepEqual(rim.material.uniforms.tyreContact.value.toArray(),[[2,-1],[0,0],[1,0],[1,1]][index])
   assert.equal(rim.geometry.drawRange.start,speed>1.8?0:capIndices(index<2))
   assert.deepEqual(rim.material.uniforms.wheelState.value.toArray(),[speed,+(index<2)])
   assert.equal(rim.getObjectByName('spoke exposure').visible,speed>1.8)

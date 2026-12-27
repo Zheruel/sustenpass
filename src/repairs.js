@@ -80,3 +80,57 @@ export function sealMap(){
   map.anisotropy=8
   return map
 }
+
+/** One tile, 0.8 m square and seamless, for the road seen close. Red: the
+ * film of thermoplastic paint, dark in its cracks and pits. Green: the height
+ * of laid stone. Blue: each stone's tone. Alpha: loose crumbs, each with its
+ * own level so that more or fewer of them can be shown. */
+export function wearMap(size=512){
+  let seed=9173
+  const next=()=>(seed=(seed*16807)%2147483647)/2147483647
+  const grid=n=>Array.from({length:n*n},()=>[next(),next(),next()])
+  // Distances to the two nearest of one jittered point per square.
+  const near=(points,n,x,y)=>{
+    const u=x/size*n,v=y/size*n,i=Math.floor(u),j=Math.floor(v)
+    let a=9,b=9,cell
+    for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){
+      const p=points[(j+dy+n)%n*n+(i+dx+n)%n]
+      const d=Math.hypot(i+dx+.1+.8*p[0]-u,j+dy+.1+.8*p[1]-v)
+      if(d<a){b=a;a=d;cell=p}else if(d<b)b=d
+    }
+    return [b-a,cell[2]]
+  }
+  const stones=grid(72),plates=grid(14),patchy=grid(9)
+  const data=new Uint8Array(size*size*4)
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=(y*size+x)*4
+    // Cracks meander: bend the lookup by a second, finer field.
+    const wx=x+4*Math.sin(y*.19+2*Math.sin(x*.049)),wy=y+4*Math.sin(x*.23+2*Math.sin(y*.061))
+    const [gap,tone]=near(stones,72,(x+2.2*Math.sin(y*.43+3*Math.sin(x*.11))+size)%size,(y+2.2*Math.sin(x*.37+3*Math.sin(y*.13))+size)%size)
+    const [seam]=near(plates,14,(wx+size)%size,(wy+size)%size)
+    const [,open]=near(patchy,9,x,y)
+    const split=open>.34?Math.min(1,Math.max(0,(seam-.02)/.07)):1
+    const pit=next()<.006?.25:1
+    data[i]=255*Math.min(split,pit)
+    const height=Math.min(1,gap*3.4)
+    data[i+1]=255*Math.min(1,Math.max(0,.18+height*(.4+.4*tone)+.34*(next()-.5)))
+    data[i+2]=255*Math.min(1,Math.max(0,.5+(tone-.5)*Math.min(1,gap*5)+.3*(next()-.5)))
+  }
+  for(let k=0;k<2300;k++){
+    const cx=next()*size,cy=next()*size,turn=next()*Math.PI
+    const long=1.6+4.4*next()**2,short=.9+1.5*next(),level=.25+.75*next()
+    const c=Math.cos(turn),s=Math.sin(turn),r=Math.ceil(long)+1
+    for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+      const px=Math.floor(cx)+dx,py=Math.floor(cy)+dy,u=px-cx,v=py-cy
+      const d=Math.hypot((u*c+v*s)/long,(v*c-u*s)/short)
+      const value=255*level*Math.min(1,Math.max(0,(1.2-d)*2.5))
+      const i=(((py%size+size)%size)*size+(px%size+size)%size)*4+3
+      if(value>data[i])data[i]=value
+    }
+  }
+  const map=new T.DataTexture(data,size,size)
+  map.wrapS=map.wrapT=T.RepeatWrapping
+  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
+  map.generateMipmaps=true;map.anisotropy=2;map.needsUpdate=true
+  return map
+}

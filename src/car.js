@@ -8,8 +8,8 @@ import {finish,pigment,SHARK} from './finish.js'
 import {coachwork} from './coach/index.js'
 import {insignia} from './coach/identity.js'
 import {part,uncrate} from './coach/packed.js'
-import {lean} from './coach/lean.js'
-import {smooth} from './route.js'
+import {farCar} from './coach/far.js'
+import {clamp,smooth} from './route.js'
 import {PIPE_AT} from './coach/diffuser.js'
 
 // Short-range contact and larger aperture visibility are traced offline against
@@ -58,12 +58,11 @@ export function makeCar(stage,transfer=null,packed=null){
   fragmentShader:'void main(){gl_FragColor=vec4(0.);}'}))
  seal.renderOrder=30;seal.visible=false
  // Not in the workshop: there it would be baked as a second set of panes.
- if(packed){ext.add(seal);(stage.warm||=[]).push(on=>seal.visible=on)}
- if(stage?.rivalData){
-  // The shadow of the car is that of a rival's body: a fifth of the
-  // triangles, and nobody can tell.
-  const take=uncrate(stage.rivalData),shape=take('body1'),cast=new T.Mesh(shape,materials.opaque)
-  stage.rivalParts=n=>n==='body1'?shape:take(n)
+ if(packed){ext.add(seal);if(stage)(stage.warm||=[]).push(on=>seal.visible=on)}
+ if(stage?.shadeData){
+  // A lighter body throws the shadow: a fifth of the triangles, and nobody
+  // can tell. See tools/shade.mjs.
+  const cast=new T.Mesh(uncrate(stage.shadeData)('body'),materials.opaque)
   cast.name='shadow';cast.layers.set(1);ext.add(cast);ext.getObjectByName('body').layers.disable(1)
  }
  const interior=cockpit(stage,body,materials.opaque)
@@ -90,7 +89,7 @@ export function makeCar(stage,transfer=null,packed=null){
  contact.renderOrder=2
  scaffold.add(contact)
  const glow=spill(stage,materials.uniforms.braking,materials.uniforms.backing);glow.material.uniforms.front.value=0;scaffold.add(glow);(stage.warm||=[]).push(on=>glow.visible=on)
- // What other cars are made of. See rivals.js.
+ // What the effects and the mirrors need of the car.
  stage.kit={uniforms:materials.uniforms,vertexShader:materials.vertexShader,fragmentShader:materials.fragmentShader,contact}
  const {uniforms}=materials,hubs=scaffold.children.slice(1,5).map(o=>[o,o.position.y,wheelIndex(o.position.z<0,o.position.x)])
  /** The dents of the physics, in the space of the drawing. */
@@ -102,18 +101,12 @@ export function makeCar(stage,transfer=null,packed=null){
   d.dents.forEach((q,i)=>{uniforms.dentA.value[i].set(q.r,q.h,.191-q.f,q.size);uniforms.dentB.value[i].set(-q.dr,-q.dh,q.df,q.deep)})
  }
  wipers(ext,materials.opaque)
- let then=NaN,ember=0
- // From where one drives, a pixel covers several millimetres of car. What is
- // smaller goes: see lean.js. Near cameras and large pictures get it all.
- const forms=[]
- if(packed){
-  // Rims have their own speed-dependent index ranges. Reducing their
-  // triangles here would move the boundary between the disc and spokes.
-  const fine=new Set([1,4,5,6,7,8,10,18,20,21,41,42,44,46])
-  for(const [name,size] of [['body',.006],['dashboard',.02],['seats',.022],['front brake',.003],['rear brake',.003]])scaffold.traverse(m=>{
-   if(m.name!==name||!m.isMesh)return
-   const g=m.geometry,full=g.index;forms.push([g,full,lean(g,k=>name==='body'&&fine.has(k)||k===23?0:name==='body'&&k===45?.003:size)])})
- }
+ let then=NaN,ember=0,rpm=950,lurch=0,lurchV=0
+ const wheelAt=[[-.8,-1.296],[.8,-1.296],[-.777,1.161],[.777,1.161]]
+ // From where one drives, a pixel covers several millimetres of car, and most
+ // of its million triangles are smaller than that. Then a short list does.
+ // Near cameras, large pictures and a dented car get it all.
+ const shorten=packed&&stage.farData&&farCar(scaffold,stage.farData)
  let small=false
  const eyeAt=new T.Vector3()
  // The mouths of the two pipes, left then right, in the space of car.body:
@@ -147,15 +140,29 @@ export function makeCar(stage,transfer=null,packed=null){
   }
   const cam=stage.camera,span=eyeAt.copy(cam.position).sub(root.position).length()*2*Math.tan(cam.fov*Math.PI/360)/stage.renderer.domElement.height
   // Film, photo and garage look closely, so only driving takes the short list.
-  const plain=mode===0&&!this.keep&&(window.susten?.game?.state??'drive')==='drive'&&span>(small?.0030:.0034)
-  if(plain!==small){small=plain;for(const [g,full,less] of forms)g.setIndex(small?less:full)}
+  const plain=mode===0&&!this.keep&&(window.susten?.game?.state??'drive')==='drive'&&span>(small?.0030:.0034)&&!uniforms.dents.value
+  if(plain!==small){small=plain;shorten?.(small)}
   seal.visible=mode===0&&!!stage.fx?.active
   // Millimetres at the ends of the wing: weight of the air, and its unrest.
   const wind=c.u*c.u/6400,rough=.3+(c.rough||0)*2+Math.min(1,Math.abs(c.jolt||0))
   uniforms.wingLoad.value.set(.0075*Math.min(1.3,wind),.0011*Math.min(1,wind*1.6)*rough*Math.sin(c.time*83)*Math.sin(c.time*31+.7))
-  body.rotation.set(c.pitch,0,c.roll)
-  body.position.y=c.bob
-  for(const [o,y,i] of hubs)o.position.y=y+c.susp[i]
+  // Six pistons turn over in the tail. At idle the shell trembles, and when
+  // the revs jump it leans against the crank and settles again.
+  if(dt>0){
+   const spin=c.rpm-rpm;rpm=c.rpm
+   const push=Math.abs(spin)<1500?spin/dt*2.1e-7*(1-smooth(3,14,Math.abs(c.u))):0
+   lurchV+=(clamp(push,-.004,.004)*900-lurch*900-lurchV*22)*Math.min(dt,.02);lurch+=lurchV*Math.min(dt,.02)
+  }
+  const idle=c.rpm>300?(1-smooth(900,2600,c.rpm))*(1-smooth(1,7,Math.abs(c.u))):0,beat=c.time*c.rpm*.10472
+  body.rotation.set(c.pitch+idle*.00022*Math.sin(beat*1.5+.6),0,c.roll+lurch+idle*.00042*Math.sin(beat*.5))
+  body.position.y=c.bob+idle*.00025*Math.sin(beat)
+  for(const [o,y,i] of hubs){
+   o.position.y=y+c.susp[i]
+   // Double wishbones and links lean a wheel inwards as it moves up into the
+   // arch, and let go of some of it in droop.
+   const [x,z]=wheelAt[i],up=c.susp[i]-(c.bob+x*c.roll-z*c.pitch)
+   o.rotation.z=Math.sign(x)*((i<2?.022:.027)+Math.max(-.02,Math.min(.03,up*.46)))
+  }
   materials.uniforms.roadUp.value.set(0,1,0).applyQuaternion(root.quaternion)
   wheels.forEach(fn=>fn(c))
   materials.uniforms.braking.value=smooth(.03,.24,c.brake)

@@ -52,9 +52,9 @@ export const graniteShader=`
       mineral=mix(vec3(.327,.326,.322)*(.84+.38*rough),mineral,edge);
       float seep=fb(vec2(x*1.73,y*.236));
       // Moisture creeps up from the base and follows the mortar.
-      float damp=(1.-smoothstep(.02,.58,y+.16*(fissure-.5)))*(.38+.62*seep);
+      float damp=(1.-smoothstep(.02,.58,y+.16*(fissure-.5)))*smoothstep(.42,.7,.6*seep+.55*fb(vec2(x*.17,4.)));
       mineral*=1.-.36*smoothstep(.55,.98,seep+.25*(1.-bed))-.32*damp;
-      lichen+=.39*(1.-bed)*(1.-smoothstep(.07,.53,y));
+      lichen+=.39*(1.-bed)*(1.-smoothstep(.07,.53,y))*smoothstep(.4,.7,fb(vec2(x*.17,4.)));
     }
     ao*=mix(.887,1.,bed);
     base=max(mineral,vec3(.025))*vC*(.84+.32*weather);
@@ -175,11 +175,14 @@ export function delineator(bs,p,x,side){
  // A bevelled hollow marker with a slanting cap and a recessed reflector.
  // Negative U selects the splash stain, V is height above ground.
  const dark=[.081,.087,.094],ivory=[.842,.848,.82],shell=bs[0]
- const point=(i,h)=>{const [u,v]=oct[i%8];return pos(p,x+.06*u,h-.017*u*side,.052*v)}
+ // Ploughs catch these: most are a little off, some are badly bent.
+ const caught=hash(p.s*3+side*17)>.78
+ const lean=side*(caught?.07+.1*hash(p.s+side*5):(hash(p.s*7+side)-.5)*.05),along=(hash(p.s*11-side)-.5)*(caught?.16:.04)
+ const point=(i,h)=>{const [u,v]=oct[i%8];return pos(p,x+.06*u+lean*Math.max(0,h),h-.017*u*side,.052*v+along*Math.max(0,h))}
  for(const [low,high,tint] of [[-.26,.69,ivory],[.69,.912,dark],[.912,1.01,ivory]]){
    for(let i=0;i<8;i++)shell.quad(point(i,low),point(i+1,low),point(i+1,high),point(i,high),tint,0,high-low,-1,low)
  }
  for(let i=1;i<7;i++)shell.tri(point(0,1.01),point(i,1.01),point(i+1,1.01),ivory)
- box(shell,p,x,.803,0,.083,.151,.117,seat)
- box(bs[7],p,x,.803,0,.066,.119,.122,side>0?[1.,.96,.826]:[.94,.945,.94])
+ box(shell,p,x+lean*.803,.803,along*.803,.083,.151,.117,seat)
+ box(bs[7],p,x+lean*.803,.803,along*.803,.066,.119,.122,side>0?[1.,.96,.826]:[.94,.945,.94])
 }

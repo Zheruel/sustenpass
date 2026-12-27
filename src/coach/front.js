@@ -1,7 +1,7 @@
 import {PAINT,BLACK,RUBBER,METAL,GRILL,LENS,ALLOY,blue,ink,black,sides,tau,plus} from '../model.js'
 import {add,mult} from '../graphics.js'
 import {mix,smooth} from '../route.js'
-import {cubic,mirror,times,steel,deep,trim,bezier} from './curves.js'
+import {cubic,mirror,times,steel,deep,shut,trim,bezier} from './curves.js'
 import {frontJoint,frontAxle,arch,flank,point,spatTop} from './sections.js'
 import {hoodLip} from './bonnet.js'
 
@@ -64,9 +64,9 @@ function face(body,glass,s){
  body.patch(PAINT,blue,96,12,(u,v)=>m(noseBelt(10*u,v)))
  indicator(body,glass,s)
  body.patch(PAINT,blue,34,40,(u,v)=>m(outer(u,v)))
- body.tube(BLACK,seamColor,times(36,u=>m(add(top(4+6*u),[0,.18,-.21]))),.94,5)
+ body.tube(BLACK,shut,times(36,u=>m(add(top(4+6*u),[0,.18,-.21]))),.94,5)
  // Front tow-hook cover. Its rim sits tangent to the apron.
- if(s>0)body.tube(BLACK,seamColor,times(42,u=>{
+ if(s>0)body.tube(BLACK,shut,times(42,u=>{
    const a=3.2+.242*Math.cos(u*tau),h=402+24.5*Math.sin(u*tau)
    let l=-.42,r=.98
    const at=t=>t<0?noseBelt(a,1+t):bridge(a,t,.12)
@@ -137,7 +137,6 @@ function indicator(body,glass,s){
  body.tube(ALLOY,trim,times(32,u=>guide(u,.059,10.06)),.76,6)
  glass.patch(LENS,[.069,.074,.082],span,8,(u,v)=>lens(.003+u*.994,.014+.972*v,3.8-.85*Math.sin(v*Math.PI)))
 }
-const seamColor=[.035,.04,.055]
 
 function intake(body,s){
  // A continuous black funnel around the radiator. The two tight radii are

@@ -5,6 +5,7 @@ import {group,mm} from './kit.js'
 import {tachCentre,tachPitch,pcmCentre,pcmRot,clockCentre,clockTilt} from './dash.js'
 import {gt} from './legends.js'
 import {pointer} from './needles.js'
+import {cover} from './glass.js'
 import {indications} from '../physics/instruments.js'
 
 const white='#f5f4ed',gray='#afb2b4',silver='#c5c6c3',gold='#ecce62',red='#f12231',night='#07080b'
@@ -332,10 +333,11 @@ function terrainMap(c,car,road,atlas,w,h,seconds){
   arc(c,w-34,72,19,0,'#0e1921')
   c.save();c.translate(w-34,72);c.rotate(head);txt(c,'N',0,-2,18.3,white,650);c.restore()
 }
-export function instruments(root,stage){
+export function instruments(root,stage,car){
  const cluster=group(root,'instrument panel',tachCentre,[tachPitch,0,0])
  const rotor=refresh(504,504,revBase),wings=refresh(1296,320,meters),nav=refresh(768,284),dial=refresh(256,256)
- const tachHand=pointer(display(cluster,rotor.front,new T.CircleGeometry(.04873,80),[0,0,10.05],stage),stage)
+ const tach=display(cluster,rotor.front,new T.CircleGeometry(.04873,80),[0,0,10.05],stage),tachHand=pointer(tach,stage)
+ cover(tach,stage,car,{lift:4.4,dome:.10})
  const geometry=new T.PlaneGeometry(.432,.106667,48,1)
  const p=geometry.getAttribute('position')
  for(let i=0;i<p.count;i++){
@@ -347,11 +349,13 @@ export function instruments(root,stage){
       geometry.attributes.uv.setY(i,.5+top/.106667)
    }
  }
- display(cluster,wings.front,geometry,[0,0,-2.16],stage)
+ geometry.computeVertexNormals()
+ cover(display(cluster,wings.front,geometry,[0,0,-2.16],stage),stage,car,{lift:1.2,touch:.35})
  const screen=group(root,'pcm',pcmCentre,pcmRot)
- display(screen,nav.front,new T.PlaneGeometry(.2612,.083),[0,-1.7,.92],stage)
+ cover(display(screen,nav.front,new T.PlaneGeometry(.2612,.083),[0,-1.7,.92],stage),stage,car,{lift:.7,dome:.012,touch:1})
  const clock=group(root,'stopwatch',clockCentre,[clockTilt,0,0])
- const clockHand=pointer(display(clock,dial.front,new T.CircleGeometry(.02632,52),[0,0,.16],stage),stage,true)
+ const small=display(clock,dial.front,new T.CircleGeometry(.02632,52),[0,0,.16],stage),clockHand=pointer(small,stage,true)
+ cover(small,stage,car,{lift:2.7,dome:.16})
  let last=-2,map=-2,prior=-1,previous=-1,lastRev=-1,minute=-1,flags=-1
  let now=0
  const plot=(c,car,w,h)=>terrainMap(c,car,stage.road,stage.u.atlas?.value.image,w,h,now)

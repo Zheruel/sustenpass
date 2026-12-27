@@ -21,12 +21,17 @@ const TUNNEL={name:'tunnel',mu:.38,e:.08}
 const SOLID={most:1e9}
 const POST={tree:{most:1e9},rock:{most:1e9},house:{most:1e9},car:{most:1e9},trailer:{most:1e9},stone:{most:210e3,limit:.30},
  bench:{most:18e3,limit:.4},bin:{most:4e3,limit:.2},bike:{most:3e3,limit:.2},mail:{most:9e3,limit:.3},garden:{most:9e3,limit:.4},laundry:{most:3e3,limit:.2},logs:{most:1e9},picket:{most:9e3,limit:.25},post:{most:3.2e3,limit:.10},sign:{most:8e3,limit:.16},snow:{most:1.2e3,limit:.08}}
+/** How many later runs damage stays. */
+const REPAIR=3
 const HL=2.265,HM=.150,HW=.93,ROUND=.34
 export class Edges{
  constructor(road){
   this.road=road;this.p={};this.bend={[-1]:new Float32Array(road.end+2),1:new Float32Array(road.end+2)}
   // Broken: a hole in the rail. Everything that changed, with its time.
   this.gone={[-1]:new Uint8Array(road.end+2),1:new Uint8Array(road.end+2)};this.log=[];this.serial=0
+  // What outlives a run: the age in runs of every damaged metre, and of the
+  // things that lie beside the road. After REPAIR runs the road crew has been.
+  this.age={[-1]:new Uint8Array(road.end+2),1:new Uint8Array(road.end+2)};this.fallen=new Map()
  }
  kind(s,side){const i=clamp(Math.floor(s),0,this.road.end);return this.gone[side][i]?0:boundary(this.road,s,side)}
  /** Contacts for the next step: planes that points of the car may meet. */
@@ -80,7 +85,7 @@ export class Edges{
   for(const h of hits)if(h.j>0&&h.q.limit&&h.pen>.012&&h.vn>.3){
    if(h.mark){
     const m=h.mark,o=m.group||m,was=o.bent||0;if(o.gone)continue;o.bent=was+h.pen
-    if(o.bent>h.q.limit){o.gone=true;o.bent=was;this.log.push({t:now,mark:o,bent:was});this.say({type:'mark',mark:m,kind:m.kind,x:m.x,z:m.z,vx:c.V[0],vz:c.V[2],n:[-h.nx,-h.nz]})}
+    if(o.bent>h.q.limit){o.gone=true;o.bent=was;this.log.push({t:now,mark:o,bent:was,at:m});this.say({type:'mark',mark:m,kind:m.kind,x:m.x,z:m.z,vx:c.V[0],vz:c.V[2],n:[-h.nx,-h.nz]})}
     else this.log.push({t:now,mark:o,bent:was,soft:true})
     continue
    }
@@ -125,5 +130,45 @@ export class Edges{
   }
   if(any)this.say({type:'back',t})
  }
- mend(){this.back(-1e9);for(const s of [-1,1]){this.bend[s].fill(0);this.gone[s].fill(0)}this.say({type:'back',t:-1e9})}
+ mend(){this.back(-1e9);for(const o of this.fallen.keys()){o.gone=false;o.bent=0}this.fallen.clear();for(const s of [-1,1]){this.bend[s].fill(0);this.gone[s].fill(0);this.age[s].fill(0)}this.say({type:'back',t:-1e9})}
+ /** Give everything that is broken now an age, and forget what healed. */
+ gather(){
+  for(const s of [-1,1]){const b=this.bend[s],g=this.gone[s],a=this.age[s];for(let i=0;i<a.length;i++)a[i]=g[i]||Math.abs(b[i])>.004?a[i]||1:0}
+  for(const o of this.fallen.keys())if(!o.gone)this.fallen.delete(o)
+  for(const q of this.log)if(q.at&&q.mark.gone&&!q.at.loose&&!this.fallen.has(q.mark))this.fallen.set(q.mark,{at:q.at,age:1})
+ }
+ /** The end of a run: no way back past it, but what broke stays broken. */
+ keep(){this.gather();this.log.length=0;this.say({type:'keep'})}
+ /** One more run went by. Old damage is repaired. */
+ older(){
+  this.gather();const runs=[],marks=[]
+  for(const side of [-1,1]){
+   const a=this.age[side];let from=-1
+   for(let i=0;i<a.length;i++){
+    if(a[i])a[i]++
+    const old=a[i]>REPAIR;if(old&&from<0)from=i
+    if(!old&&from>=0){runs.push([side,from,i]);for(const x of [a,this.bend[side],this.gone[side]])x.fill(0,from,i);from=-1}
+   }
+  }
+  for(const [o,q] of this.fallen)if(++q.age>REPAIR){o.gone=false;o.bent=0;marks.push(o);this.fallen.delete(o)}
+  if(runs.length||marks.length)this.say({type:'heal',runs,marks})
+  this.say({type:'crew'})
+ }
+ /** Everything broken, small enough for the local memory. */
+ pack(){
+  this.gather();const rails=[]
+  for(const side of [-1,1]){const a=this.age[side];for(let i=0;i<a.length;i++)if(a[i]){let j=i;while(a[j]===a[i])j++;rails.push([side,i,a[i],Array.from(this.bend[side].subarray(i,j),v=>Math.round(v*1e3)),Array.from(this.gone[side].subarray(i,j)).join('')]);i=j-1}}
+  return {rails,things:[...this.fallen.values()].map(q=>[+q.at.x.toFixed(2),+q.at.z.toFixed(2),q.at.kind,q.age])}
+ }
+ unpack({rails=[],things=[]}={},world){
+  for(const [side,from,age,bend,gone] of rails){
+   if(!this.bend[side]||!(from>=0)||from+bend.length>this.road.end||gone.length!==bend.length)continue
+   bend.forEach((v,k)=>{const i=from+k;if(!boundary(this.road,i,side))return;this.bend[side][i]=v/1e3;this.gone[side][i]=+gone[k];this.age[side][i]=age})
+  }
+  for(const [x,z,kind,age] of things){
+   const m=world.around(x,z,.05).find(m=>m.kind===kind&&Math.hypot(m.x-x,m.z-z)<.02);if(!m)continue
+   const o=m.group||m;o.gone=true;this.fallen.set(o,{at:m,age})
+  }
+  this.say({type:'found'})
+ }
 }

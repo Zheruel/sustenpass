@@ -7,7 +7,9 @@ const arch=(p,i,r=0)=>{
   const theta=i*Math.PI/count
   return at(p,(radius+r)*Math.cos(theta),leg+(rise+r)*Math.sin(theta))
 }
-function inner(supports,p,q){
+// Exhaust blackens the crown of the vault behind each mouth.
+const smoked=(road,k,a)=>1-.9*Math.max(0,Math.sin(a))**1.7*(1-Math.min(1,Math.max(0,road.shelter(k.s))/21))**1.2
+function inner(supports,p,q,road){
   // Continuous normals along the elliptical barrel, with the local axis along grade.
   for(let i=0;i<=count;i++){
     const a=i/count*Math.PI
@@ -15,7 +17,7 @@ function inner(supports,p,q){
     for(const k of [p,q]){
       const x=-Math.cos(a)/radius,h=-Math.sin(a)/rise
       const n=[-k.sn*x-k.c*k.grade*h,h,k.c*x-k.sn*k.grade*h]
-      const tint=mult(concrete,.76+.24*(1.-Math.sin(a)))
+      const tint=mult(concrete,(.76+.24*(1.-Math.sin(a)))*smoked(road,k,a))
       j=supports.vertex(arch(k,i),n,k.s/3,.77+i*.176,tint)
     }
     if(i>0)supports.join(j-3)
@@ -42,7 +44,7 @@ function masonry(batch,point,points,tint){
   const index=batch.p.length/3
   for(let i=0;i<points.length;i++){
     const [x,h]=points[i]
-    batch.vertex(vs[i],n,x/3.82,-h/3.82,mult(tint,.71+.29*Math.min(Math.max(h*.55,0),1)))
+    batch.vertex(vs[i],n,x/3.82,-h/3.82-64,mult(tint,.71+.29*Math.min(Math.max(h*.55,0),1)))
   }
   batch.indices.push(index,index+1,index+2,index,index+2,index+3)
 }
@@ -61,13 +63,15 @@ function mouth(bs,m,f,road){
     const px=radius*Math.cos(a),hx=leg+rise*Math.sin(a),qx=radius*Math.cos(b),hy=leg+rise*Math.sin(b)
     masonry(casing,point,[[px,hx],[qx,hy],[qx,height],[px,height]],stone)
     // Project individual voussoirs ahead of the blockwork.
-    const color=mult(slab?[1.034,1.127,1.211]:[1.108,1.093,1.032],.822+.031*mode+Math.cos(i*175.294)*.103)
+    // The ring of the arch is blackest at its crown.
+    const color=mult(slab?[1.034,1.127,1.211]:[1.108,1.093,1.032],(.822+.031*mode+Math.cos(i*175.294)*.103)*(1-.74*Math.sin((i+.5)*Math.PI/count)**2.2))
     const span=i===count/2?head+.137:head
     const r=arch(lip,i),u=arch(lip,i+1),t=arch(lip,i+1,span),v=arch(lip,i,span)
     bs[2].quad(r,u,t,v,color,.34,.248,.42*i,.71*i)
-    bs[2].quad(t,v,arch(front,i,span),arch(front,i+1,span),pale)
+    const sooty=1-.7*Math.sin((i+.5)*Math.PI/count)**3
+    bs[2].quad(t,v,arch(front,i,span),arch(front,i+1,span),mult(pale,sooty))
     bs[0].quad(v,r,arch(lip,i+.064),arch(lip,i+.064,span),[.245,.24,.221])
-    bs[2].quad(r,u,arch(front,i+1),arch(front,i),concrete)
+    bs[2].quad(r,u,arch(front,i+1),arch(front,i),mult(concrete,sooty))
   }
   for(const side of [-1,1]){
     const x=side*radius,w=side*width
@@ -84,7 +88,8 @@ function mouth(bs,m,f,road){
   const behind=road.at(m.s-f*.64)
   bs[1].quad(at(behind,-width,5.91),at(behind,width,5.91),at(behind,width,height),at(behind,-width,height),granite,3.8,.31)
   bs[2].quad(point(-width,height),point(width,height),at(inside,width,height),at(inside,-width,height),pale,4,.63)
-  box(bs[2],{...front,bank:0},0,height+.04,-f*.48,width*2+.28,.166,1.36,pale)
+  // Slabs of the coping, blackened in the middle.
+  for(let i=0,n=13,w=(width*2+.28)/n;i<n;i++){const x=(i+.5-n/2)*w;box(bs[2],{...front,bank:0},x,height+.04,-f*.48,w,.166,1.36,mult(pale,(1-.52*Math.exp(-((x/2.7)**2)))*(.95+.1*Math.abs(Math.sin(i*7.3+m.s)))))}
   for(const side of [-1,1]){
     const x=(width-.178)*side
     if(!slab)box(bs[2],flat,x,height*.5,-f*.036,.367,height+.035,.242,mult(stone,.977))
@@ -105,12 +110,12 @@ function mouth(bs,m,f,road){
     for(const y of [.64,1.071])box(bs[6],flat,0,height+y,-f*.46,2*width,.061,.061,[.541,.562,.564])
   }
   const lip0=road.at(m.s+f*1.14)
-  inner(bs[5],f<0?lip0:m,f<0?m:lip0)
+  inner(bs[5],f<0?lip0:m,f<0?m:lip0,road)
 }
 export function bore(bs,p,q,road){
   const distance=road.shelter(p.s+.5)
   if(distance<0)return
-  inner(bs[5],p,q)
+  inner(bs[5],p,q,road)
   if(p.s%10===0){
     for(const side of [-1,1])box(bs[7],p,(radius-.044)*side,.881,0,.059,.142,.106,[1,.851,.69])
   }

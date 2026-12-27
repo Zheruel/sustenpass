@@ -12,6 +12,7 @@ await test(async(page,errors)=>{
  await sleep(2200)
  const stats=await page.evaluate(async()=>{
   const {game:g,stage:t,c}=susten,frames=[],sizes=new Set(),modes=[0,0,0]
+  const initialHits=t.ortho.hits||0
   const start=c.s,loaded=t.ortho.requests.size,spikes=[],sectors=new Set()
   susten.fps.length=0
   let switches=0,minOutput=Infinity,old,first,tunnels=0,under=false
@@ -41,7 +42,7 @@ await test(async(page,errors)=>{
   const q=f=>+frames[Math.floor(f*frames.length)].toFixed(2)
   return {start,end:c.s,rendered:susten.fps.length,spikes,sectors:sectors.size,loaded,final:t.ortho.requests.size,tunnels,modes,switches,frames:frames.length,
    fps:frames.length*1000/(old-first),p95:q(.95),p99:q(.99),max:frames.at(-1),late:frames.filter(d=>d>25).length,
-   sizes:[...sizes],minOutput,gl:t.renderer.getContext().getError()}
+   predictedTiles:(t.ortho.hits||0)-initialHits,sizes:[...sizes],minOutput,gl:t.renderer.getContext().getError()}
  })
  console.log(JSON.stringify(stats))
  assert.deepEqual(errors,[]);assert.equal(stats.gl,0)

@@ -1,6 +1,7 @@
 import * as T from 'three'
-import {loadImage} from '../assets.js'
-import {landMap,skyView} from './air.js'
+import {binary as readBytes,loadImage} from '../assets.js'
+import {landMap,skyView,probeLight} from './air.js'
+import {probeMap} from '../world/probes.js'
 
 /** The times of day. The sky itself is computed, see air.js: height of the
  * sun in degrees, dust in the air, brightness. Colours of light are written as
@@ -8,13 +9,13 @@ import {landMap,skyView} from './air.js'
  * sunTone() and skyTone(), glowTint what the land throws back. */
 const MORNING=[1,.729,.179],EVENING=[-.914,.231,.407]
 export const MOODS={
- morning:{relief:'relief',land:'morning',sun:MORNING,air:{height:35.7,mie:2.21,power:4.65,filter:[.68,.928,1.13]},
-  sunTint:[1.075,1.023,.958],skyTint:[.967,1.025,1.094],glowTint:[1,1,1],glow:[1.1,1.04,.95],disc:1,
-  haze:[.3,.397,.54],hazeSun:[.91,.956,1.02],thick:1.43,mist:.000016,shaft:[.352,.337,.30],
-  clouds:{sun:[1.34,1.28,1.18],sky:[.30,.37,.47],base:[.17,.22,.30],far:[.56,.78,1.02],cover:.351},exposure:1.01,
-  grade:{slope:[1,1,.997],power:1.482,sat:1.072}},
+ morning:{relief:'relief',land:'morning',sun:MORNING,air:{height:35.7,mie:1.68,power:4.38,filter:[.58,.77,1.16]},
+  sunTint:[1.11,1.055,1.03],skyTint:[.93,1.0,1.12],glowTint:[1,1,1],glow:[1.1,1.04,.95],disc:1,
+  haze:[.32,.426,.61],hazeSun:[.96,.98,1.04],thick:1.5,mist:.000022,shaft:[.24,.24,.24],
+  clouds:{sun:[1.34,1.28,1.18],sky:[.30,.37,.47],base:[.115,.17,.265],far:[.54,.76,1.02],cover:.375},exposure:.95,
+  grade:{slope:[1,1,.99],power:1.57,sat:1.02}},
  golden:{relief:'evening',land:'evening',sun:EVENING,air:{height:11,mie:3.5,power:13,filter:[.72,.95,1.22]},
-  sunTint:[1.105,.962,.79],skyTint:[.90,.95,1.06],glowTint:[1,1,1],glow:[1.3,1.0,.62],disc:1.1,
+  sunTint:[1.105,.962,.80],skyTint:[.90,.95,1.06],glowTint:[1,1,1],glow:[1.3,1.0,.62],disc:1.1,
   haze:[.31,.41,.55],hazeSun:[1.40,1.12,.74],thick:2.4,mist:.00012,shaft:[.72,.56,.36],
   clouds:{sun:[1.62,1.08,.64],sky:[.24,.26,.36],base:[.21,.19,.24],far:[.72,.68,.66],cover:.46},exposure:1.06,
   grade:{slope:[1.02,1,.98],power:1.46,sat:1.13}},
@@ -34,7 +35,7 @@ const VECTORS=['sunTint','skyTint','glowTint','glow','haze','hazeSun','shaft']
 const NUMBERS=['disc','thick','mist','exposure']
 export class Mood{
  constructor(stage,sun){
-  this.stage=stage;this.sun=sun;this.name='morning';this.maps={};this.lands={}
+  this.stage=stage;this.sun=sun;this.name='morning';this.maps={};this.lands={};this.probes={}
   const {u}=stage,m=MOODS.morning
   for(const k of VECTORS)u[NAME[k]||k]={value:new T.Vector3(...m[k])}
   for(const k of NUMBERS)u[NAME[k]||k]={value:m[k]}
@@ -67,10 +68,13 @@ export class Mood{
  /** Clear sky and light of the land for a time of day. */
  async view(name){
   const m=MOODS[name];this.lands[m.land]||=landMap(m.land).catch(e=>{delete this.lands[m.land];throw e})
-  return {map:await this.lands[m.land],sky:this.stage.air.sky(name,m.air)}
+  this.probes[m.land]||=probeMap(m.land).catch(e=>{delete this.probes[m.land];throw e})
+  if(m.land==='evening')this.roadside||=readBytes('indirect-evening').then(b=>{this.stage.indirect[1]=new Uint8Array(b)}).catch(e=>{this.roadside=null;throw e})
+  const [map,probes]=await Promise.all([this.lands[m.land],this.probes[m.land],m.land==='evening'&&this.roadside])
+  return {map,probes,evening:m.land==='evening'?1:0,sky:this.stage.air.sky(name,m.air)}
  }
  /** The first morning. */
- start(map){this.maps.relief=this.stage.u.relief.value;this.lands.morning=map;this.seen={map,sky:this.stage.air.sky('morning',MOODS.morning.air)};this.stage.air.set(this.seen,this.seen,0);this.write(this.now)}
+ start(map,probes){this.maps.relief=this.stage.u.relief.value;this.lands.morning=map;this.probes.morning=probes;this.seen={map,probes,evening:0,sky:this.stage.air.sky('morning',MOODS.morning.air)};this.stage.air.set(this.seen,this.seen,0);this.write(this.now)}
  /** Blend only when the driver chooses another daylight preset. */
  async set(name,seconds=0){
   const m=MOODS[name];if(!m)return false
@@ -91,7 +95,7 @@ export class Mood{
   this.stage.ridgeCenter.set(1e6,0,0)
   this.seen=b.toView
  }
- arrive(){this.turn();this.write(this.blend.to);this.sky(1);this.blend=null}
+ arrive(){this.turn();this.was=this.name;this.stage.banks_?.weather(this.name);this.write(this.blend.to);this.sky(1);this.blend=null}
  sky(f){const b=this.blend,{air,clouds}=this.stage;air.set(b.fromView,b.toView,f);air.stamp(clouds.maps[0])}
  update(dt){
   const b=this.blend;if(!b)return
@@ -99,6 +103,7 @@ export class Mood{
   if(b.t>=1)return this.arrive()
   const f=b.t*b.t*(3-2*b.t)
   if(b.t>.5||!b.move)this.turn()
+  this.stage.banks_?.weather(this.was||'morning',this.name,f)
   this.sky(f)
   this.write(this.mix(b.from,b.to,f),b.move?Math.min(1,Math.abs(b.t-.5)*2.6+.0):1)
  }
@@ -125,6 +130,7 @@ export const moodLight=skyView+`
   // Light of the land around the place daylight() was last asked for.
   vec3 landGlow=vec3(.10,.115,.07);
   float landOpen=1.;
+  ${probeLight}
   vec3 sunTone(){return vec3(1.282,1.245,1.168)*sunTint;}
   // The eye takes sunlit snow for white, however low the sun: it keeps a touch
   // of its colour, and room above it for relief.

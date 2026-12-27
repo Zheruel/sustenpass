@@ -139,9 +139,20 @@ export const footwayShade=`
     base*=mix(vec3(1.),vec3(1.09,1.,.877),block*.56);
     relief+=sign(f)*(gap.x<gap.y?vec2(1.,0.):vec2(0.,1.))*bevel*.52;
     ao*=1.-.33*bed;
+  }else if(st.y>6.9){
+    // Concrete cast in place, its grain, runs and lichen taken from where it is.
+    vec2 q=vec2(dot(vP,tangent),dot(vP,across));
+    vec3 cast_=texture2D(concrete,q*.55).rgb;
+    float run=nz(vec2(q.x*5.3,q.y*.7)),blot=nz(q*1.9+7.),lichen=smoothstep(.6,.8,nz(q*8.)*.6+.5*blot);
+    base*=(.3+.75*cast_.g)*(1.-.34*smoothstep(.42,.8,run)*(1.-abs(n.y)))*(.84+.3*blot);
+    base=mix(base,base*vec3(.78,.86,.6),smoothstep(.45,.75,blot)*.6);
+    base=mix(base,vec3(.42,.42,.33),lichen*.35);
+    relief=(texture2D(concreteN,q*.55).rg*2.-1.)*.5;
   }else if(st.y>5.9){
-    base*=.74+1.9*(st.y-6.);
-    relief*=.06;
+    // Loose stones: broken rock, its grain taken from where it lies.
+    vec2 lies=(vP.xz+vP.y*vec2(.73,.91))*3.7;
+    base*=(.74+1.9*(st.y-6.))*(.62+1.2*texture2D(rock,lies).g);
+    relief=(texture2D(concreteN,lies*.9).rg*2.-1.)*.5;
   }else if(st.y<.5){
     float band=fract(st.x);
     float seam=min(band,1.-band);

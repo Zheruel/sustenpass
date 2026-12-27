@@ -73,8 +73,11 @@ def sprays():
     """Small scanned boughs, cut where the needles start, one metre long."""
     from sprays import branches
     return list(branches(SCANS))
+def pine_shoots(*a):
+    from sprays import pine_shoots
+    return pine_shoots(*a)
 # ---------------------------------------------------------------- boughs
-def conifer(S,L,dip,lift,hang,step,seed,width=.4,larch=False,top=False):
+def conifer(S,L,dip,lift,hang,step,seed,width=.4,larch=False,top=False,pine=False):
     """A bough grown along a curve: it dips, lifts its tip and lets its side
     twigs hang. hang 0 young and flat, 1 old and heavy."""
     r=np.random.default_rng(seed);c=lambda s:V(L*s,L*(-dip*s*(1-s)*2.2+lift*s**2.4),.03*L*math.sin(5*s+seed));t=np.linspace(0,1,9);out=[tube([c(s) for s in t],[(.012*L)*(1-s)**.8+.0022 for s in t],.8)]
@@ -105,14 +108,18 @@ BOUGHS=[('young',dict(L=1.5,dip=.06,lift=.14,hang=.12,step=.105,seed=1)),('young
  ('mid',dict(L=2.3,dip=.14,lift=.12,hang=.4,step=.115,seed=3)),('mid2',dict(L=2.3,dip=.17,lift=.08,hang=.55,step=.12,seed=4,width=.36)),
  ('old',dict(L=3.,dip=.20,lift=-.06,hang=.85,step=.125,seed=5,width=.33)),('old2',dict(L=3.,dip=.24,lift=-.20,hang=1.,step=.13,seed=6,width=.3)),
  ('thin',dict(L=2.4,dip=.17,lift=.02,hang=.7,step=.24,seed=7,width=.32)),('top',dict(L=1.5,dip=0,lift=0,hang=0,step=.07,seed=8,width=.36,top=True)),
- ('larch',dict(L=2.2,dip=.14,lift=.122,hang=.45,step=.15,seed=9,width=.34,larch=True)),('larch2',dict(L=2.2,dip=.12,lift=.1,hang=.75,step=.17,seed=10,width=.3,larch=True))]
+ ('larch',dict(L=2.2,dip=.14,lift=.122,hang=.45,step=.15,seed=9,width=.34,larch=True)),('larch2',dict(L=2.2,dip=.12,lift=.1,hang=.75,step=.17,seed=10,width=.3,larch=True)),
+ # Mountain pine: short stiff boughs that turn up at the end.
+ ('pine',dict(L=1.0,dip=-.03,lift=.34,hang=0,step=.062,seed=11,width=.58,pine=True)),('pine2',dict(L=.75,dip=0,lift=.52,hang=0,step=.055,seed=12,width=.66,pine=True))]
 LEAVES=[('maple',dict(L=1.25,n=19,hang=.1,colour=(.235,.35,.17),seed=21)),('maple2',dict(L=1.15,n=18,hang=.28,colour=(.25,.36,.165),seed=22)),
  ('ash',dict(L=1.2,n=22,hang=.2,colour=(.24,.345,.18),seed=23)),('birch',dict(L=1.3,n=24,hang=.75,colour=(.275,.375,.185),seed=24)),
- ('birch2',dict(L=1.1,n=22,hang=.4,colour=(.285,.385,.18),seed=25)),('alder',dict(L=1.0,n=18,hang=.05,colour=(.21,.32,.16),seed=26))]
+ ('birch2',dict(L=1.1,n=22,hang=.4,colour=(.285,.385,.18),seed=25)),('alder',dict(L=1.0,n=18,hang=.05,colour=(.148,.232,.128),seed=26))]
 NAMES=[b[0] for b in BOUGHS+LEAVES]
-CELL,COLS,ROWS,ABOVE=768,4,4,480 # a cell holds the view from above (480 high) and from the side (288 high)
+CELL,COLS,ROWS,ABOVE=768,4,5,480 # a cell holds the view from above (480 high) and from the side (288 high)
 def build_bough(i):
-    n=NAMES[i];S=sprays() if i<len(BOUGHS) else None;q=conifer(S,**BOUGHS[i][1]) if S else leaves.bough(*LEAVES[i-len(BOUGHS)],tube,frame,join)
+    n=NAMES[i];S=None
+    if i<len(BOUGHS):S=list(pine_shoots(tube,frame,V(.377,.45,.226),NEEDLE)) if BOUGHS[i][1].get('pine') else sprays()
+    q=conifer(S,**BOUGHS[i][1]) if S else leaves.bough(*LEAVES[i-len(BOUGHS)],tube,frame,join)
     all_=np.concatenate([x[0].reshape(-1,3) for x in q]);lo,hi=np.percentile(all_,.15,0),np.percentile(all_,99.85,0);pad=.02*(hi-lo);lo-=pad;hi+=pad
     lo[0]=min(lo[0],-.02);z=max(-lo[2],hi[2]);T=textures();o=[]
     for r,u,y0,y1,h in (([1,0,0],[0,0,-1],-z,z,ABOVE),([1,0,0],[0,1,0],lo[1],hi[1],CELL-ABOVE)):
@@ -133,7 +140,8 @@ KINDS=[dict(H=22,R=4.1,base=.07,n=165,seed=31,set=(('old','old2'),('mid2','old')
  dict(H=20,R=3.0,base=.2,n=140,seed=33,set=(('old2','thin'),('old2','mid2'),('mid','young'))),
  dict(H=20,R=3.4,base=.36,n=92,seed=34,rag=.4,set=(('thin','old2'),('thin','mid2'),('mid','thin'))),
  dict(H=6,R=1.6,base=.03,n=100,seed=35,set=(('mid','young'),('young','young2'),('young2','young'))),
- dict(H=5,R=1.25,base=.05,n=78,seed=36,rag=.2,set=(('young','young2'),('young2','young'),('young2','young'))),
+ # Mountain pine: several curved stems from one foot, dense upturned boughs.
+ dict(H=3.6,R=2.3,base=.03,n=252,seed=36,pine=True,set=(('pine','pine'),('pine','pine2'),('pine2','pine2'))),
  dict(H=17,R=3.3,base=.2,n=120,seed=37,rag=.25,larch=True,set=(('larch2','larch'),('larch','larch2'),('larch','larch'))),
  dict(H=10,R=2.2,base=.1,n=90,seed=38,rag=.2,larch=True,set=(('larch','larch2'),('larch','larch2'),('larch','larch'))),
  # Tall, layered spruce, a narrower one with long hanging sprays, a
@@ -157,6 +165,8 @@ def aim(yaw,pitch,roll=0,flip=1):
 def grow(k):
     """Where every bough of a tree sits: (name, matrix, foot, tint), and its wood."""
     o=KINDS[k];r=np.random.default_rng(o['seed']);H,R=o['H'],o['R'];put=[];wood=[]
+    if o.get('pine'):
+        return mountain_pine(o,r)
     if k<BROAD:
         rag=o.get('rag',.10)
         lean=o.get('wind',0)
@@ -198,6 +208,28 @@ def grow(k):
             y=H*(.05+(o['base']+.12)*r.random());a=r.random()*6.28;l=R*r.uniform(.1,.42);d=V(math.cos(a),-.25*r.random(),math.sin(a));p=bend(y);wood.append((tube([p,p+d*l*.5,p+d*l+V(0,-.12*l,0)],[.0011*H,.0008*H,.0002*H],.7,3,1),1))
     else:
         return hardwood(o,r)
+    return put,wood
+
+def mountain_pine(o,r):
+    """Pinus mugo: stems that leave the ground at a slant and turn up, each
+    closed in short boughs, with low ones lying over the ground."""
+    put=[];wood=[];H,R=o['H'],o['R'];stems=9
+    for k in range(stems):
+        a=k*6.283/stems+r.uniform(-.4,.4);out=V(math.cos(a),0,math.sin(a))
+        reach=R*r.uniform(.3,.74);tall=H*(r.uniform(.5,.86) if k else .93)
+        if not k:reach*=.25
+        stem=lambda s,out=out,reach=reach,tall=tall:out*reach*s**.62+V(0,tall*s**1.45-.05,0)
+        wood.append((tube([stem(s) for s in np.linspace(0,1,7)],[.075*(1-s)+.018 for s in np.linspace(0,1,7)],.62,7,1,(.35,.34)),1))
+        n=o['n']//stems
+        for i in range(n):
+            t=.06+.94*(i+r.random())/n
+            yaw=a+i*2.39996+r.uniform(-.5,.5)
+            # Low boughs spread, the upper ones reach up.
+            pitch=math.radians(-4+58*t**1.3+r.uniform(-12,12))
+            name=o['set'][0 if t<.4 else 1 if t<.74 else 2][int(r.random()<.42)]
+            length=R*(.62-.30*t)*r.uniform(.75,1.2)
+            put.append((name,aim(yaw,pitch,r.uniform(-.4,.4),r.choice([-1,1]))*(length/lib_(name)['hi'][0]),stem(t),r.uniform(.8,1.15)))
+        put.append(('pine2',aim(a,math.radians(78))*(.5/lib_('pine2')['hi'][0]),stem(.96),1.1))
     return put,wood
 
 def hardwood(o,r):

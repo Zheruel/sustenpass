@@ -18,7 +18,7 @@ const vert=common+wind+coat+`
   varying vec3 vColour,vP,vAcross,vTo;
   varying float height,depth,broad;
   void main(){
-    vec2 delta=cameraPosition.xz-origin.xz;
+    vec2 delta=(cameraPosition+lodShift).xz-origin.xz;
     depth=length(delta);
     float h=origin.w,w=form.x,species=form.y,seed=mixins.x,plane=position.z;
     vec2 offset;broad=step(${BROAD-.5},species);vAcross=vTo=vec3(0.);vPair=vec4(0.);
@@ -54,6 +54,8 @@ const vert=common+wind+coat+`
     vP.z+=h*position.y*form.w;
     if(broad<.5)vP.xz+=vec2(.11,-.052)*smoothstep(1370.,2010.,origin.y)*form.x*height*height;
     vColour=foliage(origin.xz,broad>.5?2.:float(species==6.||species==7.));
+    // Alder and willow scrub is a darker, duller green than a maple.
+    if(broad>.5)vColour*=origin.w<6.5?vec3(.74,.68,.86):vec3(.86,.81,.93);
     gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
   }`
 const frag=`
@@ -79,8 +81,8 @@ const frag=`
         ua+=drift;ub+=drift;
       }
       float f=vPair.z;vec3 colour=vec3(0.);vec2 weights=vec2(0.);
-      if(f<.99){vec4 q=textureGrad(forest,ua,dx*.7,dy*.7);weights.x=q.a*(1.-f);colour+=q.rgb*weights.x;}
-      if(f>.01){vec4 q=textureGrad(forest,ub,dx*.7,dy*.7);weights.y=q.a*f;colour+=q.rgb*weights.y;}
+      if(f<.99){vec4 q=textureGrad(forest,ua,dx*.83,dy*.83);weights.x=q.a*(1.-f);colour+=q.rgb*weights.x;}
+      if(f>.01){vec4 q=textureGrad(forest,ub,dx*.83,dy*.83);weights.y=q.a*f;colour+=q.rgb*weights.y;}
       float alpha=weights.x+weights.y;
       float lod=smoothstep(40.,66.,depth)*(1.-smoothstep(900.,1290.,depth));
       vec2 px=vUV*vec2(${KINDS*256}.,512.);float level=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px)))));
@@ -119,10 +121,15 @@ const frag=`
       float side=dot(normalize(vAcross*q.x+crownN*.72+vec3(0.,.32,0.)),sun);vis*=sat(open*(broad>.5?1.5:1.15)+.35*side-.04);
       float tips=smoothstep(.23,.82,open*.61+height*.39);
       base*=mix(vec3(.78,.848,.97),vec3(1.1,1.074,.985),tips);
-      base*=mix(.78,1.09,gaps);
-      float nl=dot(n,sun),front=sat(nl*.82+.18),through=sat(-nl*.8+.28)*(broad>.5?.7:.25)*(.7+.9*pow(max(0.,-dot(to,sun)),3.));
+      base*=mix(.73,1.11,gaps);
+      // Older lower whorls receive cool ground light. Thin new
+      // growth transmits a warmer green on the sun-facing side.
+      vec3 growth=mix(vec3(.83,.94,1.035),vec3(1.09,1.07,.89),tips);
+      base*=mix(growth,vec3(1.),.36*broad);
+      if(broad<.5)base.r=min(base.r,base.g*.90);
+      float nl=dot(n,sun),front=sat(nl*.82+.18),through=sat(-nl*.8+.28)*(broad>.5?.75:.34)*(.64+1.12*pow(max(0.,-dot(to,sun)),3.));
       vec3 col=base*sumLight(skyTone(n.y)*field.b*pow(open*mix(.5,1.,foot),.5),sunTone()*vis*sqrt(vec3(front)+foliage(to,through,1.-open)));
-      gl_FragColor=vec4(fogged(col,vP,length(cameraPosition-vP)),solid);
+      gl_FragColor=vec4(fogged(col,vP,length(cameraPosition-vP)),leafCoverage(solid));
     #endif
   }`
 function treeGeometry(data,near){
@@ -153,7 +160,8 @@ export function treeKind(x,y,z,h,broad,seed){
  const larch=Math.max(0,Math.min(1,(y-1430)/340))*(.21+.36*patch)
  if(seed<larch)return h>12?6:7
  const f=(seed-larch)/(1-larch)
- if(h<7)return f<.52?4:f<.8?5:11
+ // Near the tree line what stays small is mountain pine (row 5 of the library).
+ if(h<7)return y+90*patch>1650&&f<.72?5:f<.62?4:11
  // Full low crowns out in the meadow and taller competition in the wood.
  if(h<15&&f<.29)return 11
  if(h>19&&f<.29)return f<.21?8:3
@@ -164,14 +172,18 @@ export function treeKind(x,y,z,h,broad,seed){
 }
 
 export function growForest(stage,data){
- const shelter=new Uint8Array(data.stand)
- if(shelter.length*8!==data.forest.byteLength)throw Error('Missing tree horizons')
+ // The surveyed trees, then the shrubby belt of tools/flora.mjs, which stands
+ // in the open: it has no neighbours that hide the horizon.
+ const surveyed=new Float32Array(data.forest),scrub=new Float32Array(data.krummholz)
+ if(data.stand.byteLength*8!==data.forest.byteLength)throw Error('Missing tree horizons')
+ const shelter=new Uint8Array((surveyed.length+scrub.length)/2);shelter.set(new Uint8Array(data.stand))
  const canopyMat=(near,shadow)=>new T.ShaderMaterial({
   uniforms:stage.u,
   defines:{...near?{NEARBY:1}:{},...shadow?{OCCLUSION:1}:{}},
   vertexShader:vert,fragmentShader:common+tone+frag,side:T.DoubleSide,alphaToCoverage:!shadow,colorWrite:!shadow
  })
- const rng=rand(933),trees=new Float32Array(data.forest),cells=new Map()
+ const rng=rand(933),trees=new Float32Array(surveyed.length+scrub.length),cells=new Map()
+ trees.set(surveyed);trees.set(scrub,surveyed.length);delete data.krummholz
  const farMat=canopyMat(false,false),shadowMat=canopyMat(true,true)
  const trees3D=nursery(stage,data)
  const cellSize=144
@@ -180,14 +192,16 @@ export function growForest(stage,data){
    const key=Math.floor(x/cellSize)*200+Math.floor(z/cellSize)
    let item=cells.get(key)
    if(!item){item={o:[],f:[],m:[],shelter:[],box:new T.Box3(),near:false};cells.set(key,item)}
-   const k=treeKind(x,y,z,h,broad,rng())
+   // The shrubby belt knows its species: what is not alder is mountain pine.
+   const seed=rng(),k=i>=surveyed.length&&!broad?5:treeKind(x,y,z,h,broad,seed)
    const j=i/2
    item.shelter.push(shelter[j],shelter[j+1],shelter[j+2],shelter[j+3])
    item.o.push(x,y,z,h)
    // A tree in a field shows its trunk: taller than wide.
    const exposure=Math.max(0,Math.min(1,(y-1550)/410))
    const form=1+(broad?.082:.15)*Math.sin(x*12.3+z*2.7)-(broad?0:.125*exposure)
-   const width=form*(broad&&k!==BROAD+3?Math.min(w*1.12,h*.41):w*(broad?1.12:1.02))
+   // The road service cuts back what reaches over the lane.
+   const width=Math.min(form*(broad&&k!==BROAD+3?Math.min(w*1.12,h*.41):w*(broad?1.12:1.02)),dist>4?Math.max(1.2,(dist-3.7)*.94):99)
    const az=rng()*Math.PI*2,tilt=(rng()-.5)*(.052+.042*exposure)
    const root=Math.min(2.3,.118+grade*.39+dist*.0017)
    item.f.push(width,k,az,tilt)

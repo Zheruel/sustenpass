@@ -2,7 +2,7 @@ import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,
    blue,white,ink,black,silver,sides,tau,plus,normalize,cross} from '../model.js'
 import {add,mult} from '../graphics.js'
 import {mix,smooth,clamp} from '../route.js'
-import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded,edgePath,ribbon} from './curves.js'
+import {cubic,mirror,arc,times,steel,deep,shut,trim,seam,rounded,edgePath,ribbon} from './curves.js'
 import {frontJoint,frontAxle,cowl,belt} from './sections.js'
 
 const crown=cubic([[-2190,524],[-2142,563],[-2070,598],[-1930,648],[-1760,703],
@@ -37,7 +37,8 @@ function vent(body,s){
  }
  // A lightly radiused rubber surround, leading into a pressed return and
  // a separate screen. Keep the four corners square on the outer row so
- // all boundary samples line up with the bonnet section.
+ // all boundary samples line up with the bonnet section. It starts well
+ // under the bonnet, or a low camera looks past the edge to the ground.
  const contour=(u,v,r)=>{
    let a=(u-.5)*250,b=(v-.5)*75
    const x=clamp(a,-125+r,125-r),y=clamp(b,-37.5+r,37.5-r)
@@ -51,7 +52,7 @@ function vent(body,s){
    return hole(.5+(p[0]-.5)*(1-off/125),.5+(p[1]-.5)*(1-off/37.5),h)
  }
  for(const [a,b,k,c] of [
-  [[-.6,.01,.55],[.75,11,.12],PAINT,blue],[[.75,11,.12],[2.5,13,1.3],PAINT,blue],
+  [[-6,.01,.55],[.75,11,.12],PAINT,blue],[[.75,11,.12],[2.5,13,1.3],PAINT,blue],
   [[2.5,13,1.3],[2.65,13,8],PAINT,blue],[[2.6,13,3.8],[5.3,14,2.1],BLACK,ink],
   [[5.3,14,2.1],[8,15,3.6],BLACK,black],[[8,15,3.6],[10,17,10],ALLOY,trim],
   [[10,17,10],[.2,15,16],BLACK,ink]
@@ -71,13 +72,13 @@ export function frontDeck(body){
    }
    vent(body,s)
    const joint=times(82,u=>add(bonnet(s,mix(frontJoint,cowl,u)),[0,.39,0]))
-   body.tube(RUBBER,deep,joint,1.52,8)
+   body.tube(RUBBER,shut,joint,1.52,8)
    body.patch(PAINT,blue,82,3,(u,v)=>{
      const q=mix(frontJoint,cowl,u)
      return add(plus(bonnet(s,q),mirror(belt(q),s),v),[s*v*.71,-1.45*Math.sin(Math.PI*v),0])
    })
    body.patch(BLACK,deep,82,1,(u,v)=>add(joint[Math.round(u*82)],[0,-9,0],v))
-   body.tube(BLACK,deep,times(44,u=>add(hoodLip(u*s),[0,.59,-.44])),1.54,6)
+   body.tube(BLACK,shut,times(44,u=>add(hoodLip(u*s),[0,.59,-.44])),1.54,6)
    body.tube(RUBBER,deep,times(42,u=>add(hoodBack(u*s),[0,-4,0])),5.25,8)
  }
 }

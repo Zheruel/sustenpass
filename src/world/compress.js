@@ -11,8 +11,8 @@ export function compress(stage){
  const url=URL.createObjectURL(new Blob([encoder.replace('export function','function'),code],{type:'text/javascript'}))
  let worker
  try{worker=new Worker(url)}catch{return}finally{URL.revokeObjectURL(url)}
- const keys=['cliff','rock','wood','roof','wall','concrete','stones','earth','cracks'].filter(key=>!stage.u[key].value.isCompressedTexture)
- stage.compressed=9-keys.length
+ const keys=['rock','wood','roof','wall','concrete','stones','earth','cracks'].filter(key=>!stage.u[key].value.isCompressedTexture)
+ stage.compressed=8-keys.length
  async function next(){
   const key=keys.shift()
   if(!key){worker.terminate();return}

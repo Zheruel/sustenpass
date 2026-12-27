@@ -50,7 +50,8 @@ function barrel(body,s,w,r){
  run(45,[.078,.08,.086],[[-d+1,r-2],[-d,r-7],[-d+5,r-12],[-d+15,r-14],[d-22,r-14]])
  run(ALLOY,satin,[[d-22,r-14],[d-9,r-10],[d-4,r-7],[d,r]])
  run(ALLOY,blackSteel,[[d,r],[d+1.76,r+2.7],[d+2.1,r+5.9],[d+.66,r+10.92],[d-.63,r+12.1],[d-6,r+13.8]])
- run(ALLOY,[.038,.536,.993],[[d+2.06,r+4.0],[d+2.45,r+4.6],[d+2.55,r+6],[d+1.92,r+7.3],[d+1.34,r+8.1]],100)
+ // Where the shader draws the coloured line: more steps for a true circle.
+ run(ALLOY,blackSteel,[[d+2.06,r+4.0],[d+2.45,r+4.6],[d+2.55,r+6],[d+1.92,r+7.3],[d+1.34,r+8.1]],100)
  run(METAL,graphite,[[d+1.6,r+1],[d+1.3,r+.04]],72)
  const stem=[s*(d-31),r-15,0],cap=[s*(d-15),r-29,0]
  body.shell(RUBBER,black,stem,cap,6.6,4.1,14)
@@ -107,14 +108,14 @@ export function wheel(parent,mat,front,s){
    geometry.userData.continuous=count
    return geometry
  })
- const continuous=spinning.geometry.userData.continuous,caps=capIndices(front)
+ const caps=capIndices(front),whole=[caps,spinning.geometry.userData.continuous]
  spinning.geometry.setDrawRange(caps,Infinity)
- const state={value:new T.Vector2(0,+front)}
+ const state={value:new T.Vector2(0,+front)},contact={value:new T.Vector2(1,0)},shear={value:0}
  // Share the program and lighting, but keep the motion of the printed
  // sidewall, hub and disc local to this wheel, even when its mate locks.
  if(mat.uniforms)spinning.material=new T.ShaderMaterial({
    vertexShader:mat.vertexShader,fragmentShader:mat.fragmentShader,side:mat.side,defines:mat.defines,
-   uniforms:{...mat.uniforms,wheelState:state}
+   uniforms:{...mat.uniforms,wheelState:state,tyreContact:contact,tyreShear:shear}
  })
  const exposure=mat.uniforms?sweep(spinning,spinning.material,s,w,r,cap):null
  const turn0=front?.047:-.034,slot=wheelIndex(front,s)
@@ -131,8 +132,15 @@ export function wheel(parent,mat,front,s){
    const motion=c.axleMotion?.[slot]??c.spinAngle*.351/(front?.336:.351)
    spinning.rotation.x=turn0-motion
    if(exposure){
-     const velocity=Math.abs(c.axleSpeeds[slot]),rate=velocity/(front?.336:.351)/mix(332,122,smooth(5,26,velocity))
+     const [caps,continuous]=spinning.geometry.userData.ends||whole
+     const velocity=Math.abs(c.axleSpeeds[slot]),rate=velocity/(front?.336:.351)
      state.value.x=velocity
+     // Normal and lateral force in static wheel loads. Replay actors
+     // without a live contact solver still carry suspension travel.
+     const wheel=c.wheels?.[slot],rest=front?2923:4481
+     const load=wheel?wheel.fz/rest:1+(c.susp?.[slot]||0)*13
+     shear.value=Math.max(-1.35,Math.min(1.35,(wheel?.fx||0)/rest))
+     contact.value.set(Math.max(0,Math.min(2,load)),Math.max(-1.6,Math.min(1.6,(wheel?.fy||0)/rest)))
      spinning.geometry.setDrawRange(velocity>1.8?0:caps,velocity>1.8?continuous:Infinity)
      exposure(rate,velocity)
    }
@@ -245,7 +253,7 @@ function brakeMap(){
 }
 export function wheelUniforms(){
  return {
-   wheelState:{value:new T.Vector2()},frontSidewall:{value:sidewall(true)},rearSidewall:{value:sidewall(false)},
+   wheelState:{value:new T.Vector2()},tyreContact:{value:new T.Vector2(1,0)},tyreShear:{value:0},frontSidewall:{value:sidewall(true)},rearSidewall:{value:sidewall(false)},
    hubMap:{value:lockMap()},brakePrint:{value:brakeMap()},roadUp:{value:new T.Vector3(0,1,0)}
  }
 }

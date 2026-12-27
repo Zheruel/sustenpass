@@ -19,6 +19,7 @@ export class Folk{
   near(x,z,r=FAR){
     const out=[],n=Math.ceil(r/CELL),u=Math.floor(x/CELL),v=Math.floor(z/CELL)
     for(let i=-n;i<=n;i++)for(let j=-n;j<=n;j++)for(const q of this.map.get((u+i)*65536+v+j)||[])if((q.x-x)**2+(q.z-z)**2<r*r)out.push(q)
+    for(const q of this.walking||[])if((q.x-x)**2+(q.z-z)**2<r*r)out.push(q)
     return out
   }
   guard(c,dt){

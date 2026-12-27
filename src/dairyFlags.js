@@ -147,7 +147,7 @@ function artwork(){
 
 const bannerVertex=`
  attribute vec3 color;
- uniform float t;
+ uniform float t,gusting,gale;
  varying vec2 vUV;
  varying vec3 vC,vP,vN;
  void main(){
@@ -156,7 +156,7 @@ const bannerVertex=`
    vec3 tangent=vec3(color.y,0.,color.z),away=vec3(-tangent.z,0.,tangent.x);
    float a=uv.x*6.-(color.x-1.),h=uv.y,b=t*2.15+h*13.8+color.x*1.63;
    float r=sin(b-.53*a)+.24*sin(2.83*b+3.46*a);
-   float fold=(.177*r+.173*sin(h*7.51+t*1.16+1.23*a))*h;
+   float fold=(.177*r+.173*sin(h*7.51+t*1.16+1.23*a))*h*(.6+.55*gusting+.3*gale);
    vP+=away*(fold*a+.017*sin(17.33*a+t*3.13)*h);
    vP+=tangent*(-.106*h*a*r*r-.046*h*a);
    vP.y+=.179*pow(h,3.)*a*abs(r)-.047*h*a;

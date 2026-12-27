@@ -1,9 +1,7 @@
-// Bake a conservative low terrain surface for the visibility pass and
-// directional indirect light along the surveyed road. No original scans needed.
+// Bake a conservative low terrain surface for the visibility pass, then trace
+// the light beside the road. No original scans needed.
 import {readFileSync,writeFileSync} from 'node:fs'
-import {Road} from '../src/route.js'
 const read=name=>new Uint8Array(readFileSync('public/data/'+name+'.bin')).buffer
-const road=new Road(new Float32Array(read('line')),[])
 const size=384,step=32,low=new Int16Array(size*size).fill(32767)
 const cell=x=>Math.floor(x/step)+size/2
 for(const name of ['land0','land1']){
@@ -28,5 +26,4 @@ for(const name of ['land0','land1']){
 for(let i=0;i<low.length;i++)if(low[i]===32767)low[i]=0
 writeFileSync('public/data/horizon.bin',new Uint8Array(low.buffer))
 
-import {bake} from './irradiance.mjs'
-writeFileSync('public/data/indirect.bin',bake(road,read))
+await import('./light-probes.mjs')

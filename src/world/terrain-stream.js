@@ -1,3 +1,4 @@
+import {routeWindow} from './lookahead.js'
 import {BufferAttribute} from 'three'
 import {binary} from '../assets.js'
 
@@ -29,11 +30,16 @@ export function terrainStream(stage){
  }
  function stream(c){
   if(!stage.shown)return
-  const forward=stage.road.at(c.s+c.direction*Math.max(420,Math.abs(c.u)*16)).x
-  for(const s of sectors.values()){
-   const x=s.key*1500-11250
-   if(!s.ready&&!s.pending&&Math.min(Math.abs(forward-x),Math.abs(c.x-x))<2650&&performance.now()>=s.retry)s.pending=request(s)
+  // Check intermediate sectors even when a switchback brings both ends
+  // of the route into the same valley. Prioritize the nearest encounter.
+  const heading=c.direction*Math.sign(c.u||1),now=performance.now()
+  if(heading===lastDir&&Math.abs(c.s-lastS)<48&&Math.abs(c.u-lastSpeed)<8&&now<nextCheck)return
+  lastS=c.s;lastDir=heading;lastSpeed=c.u;nextCheck=now+1000
+  const points=routeWindow(stage.road,c.s,c.direction,c.u,stage.ortho?.transfer)
+  for(const p of points)for(const s of sectors.values()){
+   if(!s.ready&&!s.pending&&Math.abs(p.x-(s.key*1500-11250))<2650&&now>=s.retry)s.pending=request(s)
   }
  }
+ let lastS,lastDir,lastSpeed,nextCheck=0
  return stage.terrainStream={add,stream,sectors,ready:()=>Promise.all([...sectors.values()].map(s=>s.pending))}
 }

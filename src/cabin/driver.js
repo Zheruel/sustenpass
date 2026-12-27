@@ -9,6 +9,7 @@ import {SUEDE,HIDE,VINYL,SATIN,PIANO,THREAD,PILE,KNURLED,BUTTON,PRINT,MX,PERF,TW
 import {print} from './legends.js'
 import {arms} from './gloves.js'
 import {belt} from './seats.js'
+import {Spring} from '../spring.js'
 
 const ivory=[.832,.845,.826],navy=[.143,.152,.174],marine=[.065,.249,.514]
 function helmet(kit){
@@ -103,13 +104,23 @@ export function driver(parent,mat){
  const person=attach(make(torso),root,mat,'suit')
  const lid=attach(make(helmet),root,mat,'helmet')
  const grip=arms(root,mat)
+ // Chest and head follow the car late: the chest is strapped in, the helmet
+ // sits on a neck and overshoots.
+ const chest={x:new Spring(3.2,.7),z:new Spring(3.4,.7)},neck={x:new Spring(2.1,.48),z:new Spring(2.4,.5),y:new Spring(3.1,.35),turn:new Spring(1.5,.9)}
+ let then=NaN
  return (angle,c,view)=>{
+   const gone=c.time-then,fresh=!(gone>-.05&&gone<.25),dt=Math.max(0,gone);then=c.time
+   const side=clamp(c.ay,-14,14),push=clamp(c.ax,-14,10),bob=c.bob||0,look=clamp(-c.r*.36-(c.steer||0)*.35,-.6,.6)
+   if(fresh){chest.x.set(side);chest.z.set(push);neck.x.set(side);neck.z.set(push);neck.y.set(bob);neck.turn.set(look)}
+   const step=fresh?0:dt,cx=chest.x.to(side,step),cz=chest.z.to(push,step),hx=neck.x.to(side,step),hz=neck.z.to(push,step)
+   const nod=clamp(neck.y.to(bob,step)-bob,-.02,.02),gaze=neck.turn.to(look,step)
    root.visible=view!==1
    person.visible=lid.visible=view===0
-   person.position.set(-.00051*c.ay,.00053*c.ax,.00141*c.ax)
-   person.rotation.z=.00114*c.ay
-   lid.position.set(-.343-.0034*c.ay,1.033-.003*c.rough,.208+.0024*c.ax)
-   lid.rotation.set(-.068+c.ax*.0062,clamp(-c.r*.36-(c.steer||0)*.35,-.6,.6),c.ay*.0105,'YXZ')
+   person.position.set(-.00062*cx,.00053*cz+nod*.35,.00150*cz)
+   person.rotation.z=.0013*cx
+   // A driver leans the head into the bend, against what pulls it out.
+   lid.position.set(-.343-.0036*hx,1.033-.003*(c.rough||0)+nod,.208+.0026*hz)
+   lid.rotation.set(-.068+hz*.0062+nod*2.2,gaze,hx*.0085-gaze*.10,'YXZ')
    grip(angle,c)
  }
 }

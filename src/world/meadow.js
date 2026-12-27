@@ -5,6 +5,7 @@ import {willowherb,herbVertex,herbFragment} from './willowherb.js'
 import {common,rand} from '../graphics.js'
 import {coverMap} from '../water.js'
 import {classify,bloom,wind,grainy} from './land.js'
+import {wake} from './wind.js'
 import {tone,tones} from './tone.js'
 
 // Real blades of grass around the camera, wherever it goes. A map drawn from
@@ -26,8 +27,15 @@ const mapF='layout(location=1) out highp vec4 dye;\n'+common+coverMap+classify+`
    gl_FragColor=vec4(vP.y-origin.y,k.tall*smoothstep(.33,.64,root.y),root.x,root.z);dye=vec4(swardTone(k,vP.xz,vP.y).rgb,k.dry);}`
 // The rounded edge above a cut in the rock carries turf too.
 const bankF='layout(location=1) out highp vec4 dye;\n'+common+coverMap+classify+`varying vec3 vP,vN,vC;uniform vec3 origin;
- void main(){vec3 n=normalize(vN);Land k=survey(vP,n,4.,30.);float on=smoothstep(1.12,1.45,vC.x);gl_FragColor=vec4(vP.y-origin.y,k.tall*on,n.x,n.z);dye=vec4(swardTone(k,vP.xz,vP.y).rgb,k.dry);}`
-const plot=`
+ void main(){vec3 n=normalize(vN);Land k=survey(vP,n,4.,30.);float on=smoothstep(1.12,1.45,vC.x);if(n.y<0.)n=-n;
+   // However steep it rolls over: tufts hang from the edge in uneven bunches.
+   float hang=mix(.13,.34,smoothstep(.3,.7,nz(vP.xz*.9)))*(1.-smoothstep(2150.,2350.,vP.y));
+   gl_FragColor=vec4(vP.y-origin.y,max(k.tall,hang)*on,n.x,n.z);dye=vec4(swardTone(k,vP.xz,vP.y).rgb,k.dry);}`
+export const plot=`
+#ifndef LENS_EYE
+#define LENS_EYE
+uniform vec3 lodShift;
+#endif
  uniform sampler2D ground,dyes,trail;uniform vec3 origin;
  bool plot(vec2 p,out vec4 m){vec2 uv=(p-origin.xz)/${WINDOW.toFixed(1)}+.5;if(any(greaterThan(abs(uv-.5),vec2(.497)))){m=vec4(0.);return false;}m=textureLod(ground,uv,0.);
   // At an edge the map jumps: stand on top or below, never half way down.
@@ -37,7 +45,7 @@ const plot=`
   if(q.g<0.)return false;
   if(abs(q.r-m.r)>.22){vec2 o=(uv*${TEXELS.toFixed(1)}-vec2(i)-.5)*${(WINDOW/TEXELS).toFixed(4)};m=q;m.r-=clamp(dot(q.ba,o)/sqrt(max(.2,1.-dot(q.ba,q.ba))),-.2,.2);}
   return true;}`
-const field=plot+`
+export const field=plot+wake+`
  vec4 dyeAt(vec2 p){vec4 c=textureLod(dyes,(p-origin.xz)/${WINDOW.toFixed(1)}+.5,0.);c.b=min(c.b,c.g*.66);c.r=min(c.r,c.g*1.04);return c;}
  float flattened(vec2 p){
   vec4 q=textureLod(trail,fract(p/${TRACE.toFixed(1)}),0.);
@@ -59,7 +67,7 @@ const bladeV=common+tone+wind+bloom+field+`
   gl_Position=vec4(3.,3.,3.,1.);
   if(!plot(p,m)||m.g<.018)return;
   vec3 o=vec3(p.x,m.r+origin.y-.015,p.y);
-  float d=distance(cameraPosition,o)*grass;
+  float d=distance((cameraPosition+lodShift),o)*grass;
   // Each blade leaves at its own distance, so nothing ends at a line.
   float in0=smoothstep(ring.x,ring.y,d+h1*(ring.y-ring.x)*.6),out0=1.-smoothstep(ring.z,ring.w,d+h2*(ring.w-ring.z)*.5);
   float k=in0*out0;if(k<.02)return;
@@ -67,7 +75,7 @@ const bladeV=common+tone+wind+bloom+field+`
   // Extend individual blades across inclines where the profile of every
   // tussock is visible against the hillside beyond it.
   float bank=smoothstep(.085,.56,dot(m.ba,m.ba));
-  float over=smoothstep(.19,.62,(cameraPosition.y-o.y)/max(1.,d));
+  float over=smoothstep(.19,.62,((cameraPosition+lodShift).y-o.y)/max(1.,d));
   k*=max(bank,over*(1.-smoothstep(16.,28.,d)));
   if(k<.04)return;
   #endif
@@ -84,12 +92,16 @@ const bladeV=common+tone+wind+bloom+field+`
   // Taller blades form small clumps of seed heads in uncut fields.
   float ripe=smoothstep(.65,.8,field*.74+tuft*.26)*smoothstep(.15,.31,m.g);
   float seedHead=ripe*step(.81,h2);
-  h*=1.+.41*seedHead;
+  // Scattered buttercups below the tree line, cooler gentian drifts above.
+  float blossom=step(.93,h1)*smoothstep(.4,.55,tuft)*(1.-smoothstep(.62,.72,tuft))*smoothstep(.085,.18,m.g);
+  h*=1.+.41*seedHead+.24*blossom;
   #ifdef FAN
   h*=mix(.53,1.19,smoothstep(.31,.77,field*.55+tuft*.45));
   #endif
+  // All these together make giants of a few. Alpine grass ends at the knee.
+  float cap=.27+.30*h1;h=min(h,cap+.12*(1.-exp(-max(0.,h-cap)*4.)));
   float flat0=flattened(p);
-  vec3 air=breeze(p,t);
+  vec3 air=breeze(p,t);air.xy+=wake(p);
   float a=blade.y+offset.w*3.;
   vec2 lean=vec2(cos(a),sin(a))*(.22+.53*h2)+air.xy*(.14+.66*h1)*smoothstep(.02,.32,h);
   vec3 n0=vec3(m.b,sqrt(max(.05,1.-dot(m.ba,m.ba))),m.a);
@@ -106,7 +118,7 @@ const bladeV=common+tone+wind+bloom+field+`
   vec3 at=o+vec3(c.x*position.z*position.z,y+lift*position.z*position.z,c.y*position.z*position.z);
   vec3 to=normalize(cameraPosition-at),face=normalize(vec3(-sin(a),0.,cos(a))+cross(vec3(0.,1.,0.),to)*(.9*sign(dot(cross(vec3(0.,1.,0.),to),vec3(-sin(a),0.,cos(a)))+.001)));
   float w=max(form.y*(.7+.6*h2),d*.00062)*(1.-position.z*position.z*.86);
-  w*=1.+1.37*seedHead*smoothstep(.55,.71,position.z);
+  w*=1.+(1.37*seedHead+2.35*blossom)*smoothstep(.55,.71,position.z);
   at+=face*blade.x*w;
   gl_Position=projectionMatrix*(viewMatrix*vec4(at,1.));
   // Beside the picture nobody asks for its colour.
@@ -119,6 +131,8 @@ const bladeV=common+tone+wind+bloom+field+`
   vec4 dye=dyeAt(p);
   vec3 col=dye.rgb*mix(.51,1.28+.47*(h2-.5),smoothstep(-.05,1.,position.z))*mix(vec3(1.),vec3(1.05,1.04,.86),position.z);
   col=mix(col,vec3(.633,.513,.268),seedHead*smoothstep(.5,.83,position.z));
+  vec3 petal=mix(vec3(.94,.72,.16),vec3(.38,.47,.94),smoothstep(1480.,1830.,o.y));
+  col=mix(col,petal,blossom*smoothstep(.69,.87,position.z));
   // Last year's straw.
   col=mix(col,vec3(.444,.393,.249),step(.94-.12*dye.a,fract(h1*5.9+h2))*.73);
   vec3 fieldLight=daylight(o);
@@ -126,6 +140,7 @@ const bladeV=common+tone+wind+bloom+field+`
   float nl=dot(n,sun),into=pow(max(0.,-dot(to,sun)),2.);
   float open=clamp(fieldLight.b,.4,1.);
   col*=sumLight(skyTone(n.y)*ao*open,sunTone()*vis*(sqrt(max(0.,nl))*.82*ao+.16+into*.75*position.z));
+  col*=1.+.24*(air.z-.4)*position.z;
   vC=fogged(col,at,distance(cameraPosition,at));
  }`
 const bladeF=`varying vec3 vC;void main(){gl_FragColor=vec4(vC,1.);}`
@@ -140,22 +155,37 @@ const cardV=common+tone+wind+bloom+field+`
   if(r>.5)q=vec2(-q.y,q.x);if(r>1.5)q=vec2(-q.y,q.x);if(r>2.5)q=vec2(-q.y,q.x);
   vec2 p=offset.xy+(q+.5)*form.x;float h1=fract(blade.z+offset.w*.731),h2=fract(blade.w+offset.w*.397),h3=fract(h1*17.3+h2*5.1);
   vec4 m;gl_Position=vec4(3.,3.,3.,1.);if(!plot(p,m)||m.g<.03)return;
-  float d=distance(cameraPosition,vec3(p.x,m.r+origin.y,p.y))*grass;
+  float d=distance((cameraPosition+lodShift),vec3(p.x,m.r+origin.y,p.y))*grass;
   float k=smoothstep(ring.x,ring.y,d+h1*(ring.y-ring.x)*.6)*(1.-smoothstep(ring.z,ring.w,d+h2*(ring.w-ring.z)*.6));if(k<.03)return;
   float high=smoothstep(1380.,1950.,m.r+origin.y);
   #ifdef SHRUB
-  // Shrubs stand where the photo is green and dark, in thickets.
+  // Shrubs stand where the photo is green and dark, in thickets. Above the
+  // trees the alpenrose heath takes the slopes, most of all those that face
+  // north and keep their damp; higher still only juniper and dwarf willow creep.
   vec3 sw=vec3(0.);vec4 seen=dyeAt(p);float lum=dot(seen.rgb,vec3(.3,.55,.15)),thick=nz(p*.075+9.)*.6+nz(p*.31+2.)*.4;
-  if(h3>(.10+.9*smoothstep(.32,.23,lum))*smoothstep(.42,.62,thick)*(1.-smoothstep(2150.,2350.,m.r+origin.y)))return;
+  float alt=m.r+origin.y+110.*(nz(p*.011+19.)-.5),north=smoothstep(.12,-.3,m.a);
+  float rose=smoothstep(1600.,1780.,alt)*(1.-smoothstep(2150.,2290.,alt));
+  float heath=rose*(.22+.4*north)*smoothstep(.45,.64,nz(p*.043+31.)*.6+nz(p*.19+5.)*.4)*smoothstep(.45,.3,lum);
+  if(h3>max((.10+.9*smoothstep(.32,.23,lum))*smoothstep(.42,.62,thick),heath)*(1.-smoothstep(2250.,2400.,alt)))return;
   for(int i=0;i<4;i++){vec4 e;vec2 o=vec2(i<2?1.5:0.,i<2?0.:1.5)*(i==0||i==2?1.:-1.);if(!plot(p+o,e)||e.g<.05)return;}
-  float w0=fract(h3*37.7)+.35*(nz(p*.05+60.)-.5),kind=high<.35?(w0<.5?0.:w0<.8?3.:2.):w0<.18?3.:w0<.42?1.:w0<.60?0.:2.;
+  float w0=fract(h3*37.7)+.35*(nz(p*.05+60.)-.5),kind;
+  // Which shrub: 0 alder, 1 alpenrose, 2 juniper, 3 willow.
+  if(w0<rose*(.64+.24*north))kind=1.;
+  else{float w1=fract(h3*91.3);kind=alt<1900.?(w1<.55?0.:w1<.8?3.:2.):alt<2150.?(w1<.2?0.:w1<.45?3.:2.):(w1<.35?3.:2.);}
+  // Alpenrose and juniper close by are built leaf by leaf (heath.js); only
+  // their far thickets are cards.
+  float afar=kind==1.||kind==2.?smoothstep(68.,94.,distance((cameraPosition+lodShift),vec3(p.x,m.r+origin.y,p.y))):1.;
+  if(afar<.03)return;
   #else
   // Which strip: mostly plain turf, flowers in drifts.
   vec3 sw=sward(p,high);float rich=sw.z*(1.-sw.y),wild=nz(p*.11+40.),kind=h3<.55?0.:1.;
-  float fa=drift(p,0.),fb_=drift(p,1.),fc=drift(p,2.),fd=drift(p,3.),pick=fract(h3*7.7),much=.045+.47*rich;
+  float fa=drift(p,0.),fb_=drift(p,1.),fc=drift(p,2.),fd=drift(p,3.),pick=fract(h3*7.7),much=.04+.31*rich;
   if(pick<.22+.3*wild)kind=2.;
   if(fract(h3*13.1)<(.06+.5*smoothstep(.5,.75,wild))*(1.-sw.y))kind=3.;
-  if(pick<fa*much)kind=4.;else if(pick<(fa+fb_*(1.-.75*high))*much&&m.g>.16)kind=5.;else if(pick<(fa+fb_+fc*(1.-.4*high))*much)kind=6.;else if(pick<(fa+fb_+fc+fd*high)*much)kind=7.;
+  // Yellow climbs highest, white umbels stay in the valley meadows, pink
+  // bistort thins out above the trees and blue bells come in higher up.
+  float alt=m.r+origin.y;much*=1.-smoothstep(2250.,2450.,alt);
+  if(pick<fa*much)kind=4.;else if(pick<(fa+fb_*(1.-smoothstep(1500.,1750.,alt)))*much&&m.g>.16)kind=5.;else if(pick<(fa+fb_+fc*(1.-.5*smoothstep(1900.,2150.,alt)))*much)kind=6.;else if(pick<(fa+fb_+fc+fd*smoothstep(1400.,1800.,alt))*much)kind=7.;
   #endif
   // Broken drifts of growth at three scales. A common field drives height,
   // seed density and colour across tile boundaries and all grass LODs.
@@ -180,6 +210,9 @@ const cardV=common+tone+wind+bloom+field+`
   float u=blade.x,v=position.z,W=form.y*(.59+.69*h2),H=.5*clamp(m.g/.21,.3,1.45)*(.62+.73*h1)*form.z;
   #ifdef SHRUB
   H=(.29+.97*h1)*mix(1.04,.8,high)*(kind<.5?mix(1.,.7,high):1.);
+  // Alpenrose stands knee to waist high; above its belt all shrubs creep.
+  if(kind==1.)H*=.78;
+  H*=mix(1.,.6,smoothstep(2150.,2350.,alt));
   H*=mix(.76,1.15,nz(p*.87+4.));
   H*=1.-.19*spray;
   W*=mix(.78+.18*h1,.72,spray);
@@ -232,11 +265,12 @@ const cardV=common+tone+wind+bloom+field+`
   W*=mix(.69,1.,smoothstep(7.,23.,d));
   H*=mix(.84,1.47,pasture)*(1.+.45*bank);
   if(kind==2.){W*=.72;H*=1.33;}
+  W*=afar;H*=afar;
   #endif
   H*=k*stand*mix(.5,1.,smoothstep(.55,.8,n0.y))*(1.-.75*flat0);
   // Stems turn upright as they emerge. Tilting the whole spray away
   // from the eye on steep ground exposed parallel bands of vegetation.
-  vec3 up=normalize(mix(vec3(0.,1.,0.),n0,.23+.17*h1)),air=breeze(g,t);
+  vec3 up=normalize(mix(vec3(0.,1.,0.),n0,.23+.17*h1)),air=breeze(g,t);air.xy+=wake(g);
   vec2 fan=dir*(u*.43+.39*(h2-.5))+crosswise*(.65+.65*h1)*sign(h3-.5);
   up.xz+=over*(fan-.36*to2)*(.89-.68*bank);
   // Keep the shoots upright on banks with a small windward bias.
@@ -244,13 +278,18 @@ const cardV=common+tone+wind+bloom+field+`
   up=normalize(up);
   vec3 o=vec3(g.x,e.r+origin.y-.012-.03*(1.-stand)-.041*H,g.y);
   vP=o+up*H*.91*v+vec3(air.x,0.,air.y)*v*v*H*(.11+.17*h1)+vec3(dir.y,0.,-dir.x)*(h2-.5)*.5*H*v;
-  vP.y+=max(0.,-dot(n0.xz,vP.xz-o.xz)/max(.33,n0.y));
+  vP.y+=clamp(-dot(n0.xz,vP.xz-o.xz)/max(.33,n0.y),0.,.06+.4*H);
   // Vary the two tips of even a distant quad independently.
   vP.y+=v*H*u*.19*(h1-.5);
   #ifdef SHRUB
   vec2 outDir=vec2(dir.y,-dir.x);
   vP.xz+=outDir*H*(.07+.24*spray)*v;
   vP.y-=H*(.08+.16*h2)*abs(u)*v;
+  // Seen from above, three upright sprays make a cross. There they lie out
+  // from the root instead, tips raised, and close into a dome.
+  float top=smoothstep(.3,.85,over)*(.75+.25*spray);
+  vec2 lie=dir*u*W*1.25+outDir*H*(v-.3)*1.15;
+  vP=mix(vP,o+vec3(lie.x,H*(.22+.45*v-.12*abs(u))-dot(n0.xz,lie)/max(.33,n0.y),lie.y),top);
   #else
   vP.y+=v*H*(u*(h3-.5)*.53-abs(u)*.135);
   #endif
@@ -265,6 +304,7 @@ const cardV=common+tone+wind+bloom+field+`
   vec3 fieldLight=daylight(o);
   float open=clamp(fieldLight.b,.4,1.);
   vSky=skyTone(n0.y)*open;vSun=sunTone()*dapple(o,shadeFor(o+n0*.12,n0,fieldLight.g));
+  vSun*=1.+.3*(air.z-.4)*v;vSky*=1.+.14*(air.z-.4)*v;
  }`
 const cardF=common+tone+`
  uniform sampler2D turf,turfN,shrub,shrubN;varying vec2 vU;
@@ -286,8 +326,8 @@ varying vec3 vP,vTint,vSky,vSun,vN,vX;varying float vH,vF;
   float tip=smoothstep(.088,.209,vH);
   a*=smoothstep(2.4,6.8,vF)*mix(smoothstep(6.7,11.8,vF),1.,tip*.83);
   #endif
-  if(a<.18)discard;
-  float solid=sat((a-.42)/max(fwidth(a),.12)+.5);if(solid<max(.04,coverageCut))discard;
+  float solid=sat((a-.42)/max(fwidth(a),.12)+.5);
+  if(a<.18||solid<max(.04,coverageCut))discard;
   vec3 m=texture2D(turfN,vU).rgb,to=normalize(cameraPosition-vP),face=normalize(cross(vX,vec3(0.,1.,0.)));if(dot(face,to)<0.)face=-face;
   vec2 q=m.xy*2.-1.;vec3 n=normalize(vX*q.x+vec3(0.,1.,0.)*q.y+face*sqrt(max(.05,1.-dot(q,q))));
   // Blades take the colour of the field; petals keep their own.
@@ -299,8 +339,18 @@ varying vec3 vP,vTint,vSky,vSun,vN,vX;varying float vH,vF;
   vec3 base=mix(c.rgb*mix(vec3(.97,.945,1.14),vTint*vec3(3.6,3.26,5.1),.43),c.rgb*.95,petal);
   vec2 branch=vP.xz*4.5+vec2(.73,.41)*vP.y*6.;
   float exposed=smoothstep(.04,.77,vH+.24*(fb(branch)-.5));
+  // A knee-high alpenrose is all sunlit top, not the shaded foot of a bush.
+  if(vU.x>.5&&vU.y<ROWS)exposed=.45+.55*exposed;
   base*=mix(.48,1.17,exposed)*(.78+.42*fb(branch*2.7));
   base=mix(base,vec3(.39,.397,.179),.09*exposed);
+  // Alpenrose in bloom. Its flower heads are small and a mipmap soon melts
+  // them into the leaves, so read their share of the card and keep the pink.
+  if(vU.x>.5&&vU.y<ROWS){
+   // Its own leaves are so dark that a bush in shade reads as a hole.
+   base*=1.5;
+   float flower=smoothstep(.06,.42,m.z)*smoothstep(.28,.62,exposed);
+   base=mix(base,vec3(.66,.22,.37)*(.82+.36*fb(branch*5.1)),flower*.85);
+  }
   #else
   vec3 base=mix(vTint*mix(vec3(grey),ratio,.5),c.rgb*.97,petal);
   // Blend mipped root mats into the ground in the distance.
@@ -316,7 +366,7 @@ varying vec3 vP,vTint,vSky,vSun,vN,vX;varying float vH,vF;
   // Thin petals transmit their own pigment when seen against the sun.
   base*=1.+petal*vec3(.12,.08,.105)*(.42+.58*into);
   vec3 col=base*sumLight(vSky*ao,vSun*ao*sqrt(vec3(front)*.86+vec3(1.05,1.12,.45)*through));
-  gl_FragColor=vec4(fogged(col,vP,distance(cameraPosition,vP)),solid);
+  gl_FragColor=vec4(fogged(col,vP,distance(cameraPosition,vP)),leafCoverage(solid));
  }`
 const LODS=[
  // size of a tile, blades in it, segments, half width, height factor, rings
@@ -447,6 +497,14 @@ export const meadow={
     }
     g.setIndex(ids)
     x.bands=[x,{g}]
+    if(seg===3){
+     // Subpixel blades in the fade keep the exact tip and both roots.
+     // The missing two bend vertices never move the edge of a cluster.
+     const tip=new T.InstancedBufferGeometry(),outline=[]
+     for(const key of ['position','blade'])tip.setAttribute(key,x.g.attributes[key])
+     for(let i=0;i<g.attributes.position.count;i+=7)outline.push(i,i+1,i+6)
+     tip.setIndex(outline);x.bands.push({g:tip})
+    }
    }
    // Past the bend of a blade, the silhouette and tip survive on a
    // single quad. Keep all roots, random seeds and habitat tests.
@@ -470,7 +528,7 @@ export const meadow={
   ;(stage.alive||=[]).push((dt,c)=>this.update(c))
  },
  update(c){
-  const {stage,dir}=this,{camera,renderer,world,u}=stage,o=u.origin.value,cam=camera.position
+  const {stage,dir}=this,{camera,renderer,world,u}=stage,o=u.origin.value,cam=stage.eye
   camera.updateMatrixWorld();camera.getWorldDirection(dir);const f=Math.hypot(dir.x,dir.z)||1,ahead=68
   const cx=cam.x+dir.x/f*ahead,cz=cam.z+dir.z/f*ahead
   const seen=stage.ortho?.count||0
@@ -493,6 +551,7 @@ export const meadow={
    for(const [a,b] of [[1.3,-.78],[1.3,.78],[-1.2,-.78],[-1.2,.78]])world.press(c.x+cs*a-sn*b-cs*step*.5*Math.sign(c.u||1),c.z+sn*a+cs*b-sn*step*.5*Math.sign(c.u||1),c.yaw,.2,.3+step*.5)
   }
   this.last=[c.x,c.z]
+  this.trail?.(c)
   if(this.queue.length)this.draw()
   this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix,this.m.copy(camera.matrixWorld).invert()))
   const thin=u.grass.value
@@ -509,15 +568,17 @@ export const meadow={
    for(let i=Math.floor((cam.x-far)/s);i<=(cam.x+far)/s;i++)for(let j=Math.floor((cam.z-far)/s);j<=(cam.z+far)/s;j++){
     const x=(i+.5)*s,z=(j+.5)*s,dx=x-cam.x,dz=z-cam.z,d=Math.sqrt(dx*dx+dz*dz)
     if(d>far+r||d<near-r)continue
-    if(blades&&d>far-s){
-     const x0=Math.max(0,Math.abs(dx)-s*.5-.035),z0=Math.max(0,Math.abs(dz)-s*.5-.035)
+    if(d>far-s){
+     const extent=s*.5+(blades?.035:1)
+     const x0=Math.max(0,Math.abs(dx)-extent),z0=Math.max(0,Math.abs(dz)-extent)
      if(x0*x0+z0*z0>far*far)continue
     }
     const y=this.height(i,j,s,x,z);if(y===null)continue
     this.sphere.center.set(x,y,z);this.sphere.radius=r+s*.35+1;if(!this.frustum.intersectsSphere(this.sphere))continue
     if(!this.grows(x-s/2,z-s/2,s,l.threshold,l.bank,cam.y,Math.max(0,d-r)*thin))continue
     const h=Math.imul(i*73856093^j*19349663,83492791)>>>0
-    const mask=parts?stems(layer,i,j,this.grown,CELLS):layer.bands&&d*thin>detail+r?2:1
+    const fading=batches.length===3&&d*thin>Math.max(l.ring[2],detail+2.25)+r
+    const mask=parts?stems(layer,i,j,this.grown,CELLS):fading?4:layer.bands&&d*thin>detail+r?2:1
     for(let k=0;k<batches.length;k++){
      if(!(mask&(1<<k)))continue
      const b=batches[k]

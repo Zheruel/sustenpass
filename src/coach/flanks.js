@@ -2,12 +2,11 @@ import {PAINT,BLACK,RUBBER,METAL,GLASS,LED,GRILL,CARBON,MIRROR,FOG,LENS,ALLOY,
    blue,white,ink,black,silver,sides,tau,plus,normalize,cross} from '../model.js'
 import {add,mult} from '../graphics.js'
 import {mix,smooth,clamp} from '../route.js'
-import {cubic,mirror,arc,times,steel,deep,trim,seam,rounded,edgePath,ribbon} from './curves.js'
+import {cubic,mirror,arc,times,steel,deep,shut,trim,seam,rounded,edgePath,ribbon} from './curves.js'
 import {frontJoint,frontAxle,rearAxle,rearJoint,flankZ,flank,arch,archY,belt,section,point,spatTop} from './sections.js'
 import {frontWing} from './optics.js'
 
 const edges=[-1676,-916,775,1547]
-const seamInk=[.018,.027,.039]
 function sideSkin(body,glass,s){
  frontWing(body,glass,s)
  // Upper flanks. A common rail at t=6 separates them from the side panels
@@ -34,7 +33,7 @@ function sideSkin(body,glass,s){
      const a=normalize([0,Math.max(0,q[1]-y)/h,(q[2]-z)/r])
      return add([s*(Math.abs(q[0])-d[0]),q[1],q[2]],a,d[1])
    }
-   const lipSection=[[-.1,2.4],[.012,0],[.6,-1.7],[2.65,-2.61],[7.2,-2.67],[12.2,-1.8],[22,-.1],[43,4]]
+   const lipSection=[[-.1,2.4],[.012,0],[.6,-1.7],[2.65,-2.61],[7.2,-2.67],[11,-1.8],[15,-.1],[19,4]]
    const split=stop?stop+9:0
    const roll=(k,c,start,end)=>body.patch(k,c,end-start,lipSection.length-1,(u,v)=>
      lip(mix(start,end,u)/(rim.length-1),lipSection[Math.round(v*(lipSection.length-1))]))
@@ -48,15 +47,18 @@ function sideSkin(body,glass,s){
    for(const depth of [39,62,138,209]){
      body.tube(RUBBER,[.079,.081,.088],times(rim.length-1,u=>lip(u,[depth,1+22*(depth-9)/276])),2.2,5)
    }
+   // Screws and ribs belong to the black liner. The painted flange in front of
+   // it is bare and folds behind it after 15 mm, as on the real car.
    for(let j=12;j<rim.length-10;j+=10){
      const u=j/(rim.length-1)
-     body.shell(BLACK,black,lip(u,[17,1]),lip(u,[17,-2.5]),4.1,3.8,8)
+     const clip=o=>lip(u,[82,1+22*(82-9)/276+o])
+     body.shell(BLACK,black,clip(-1),clip(-4.5),4.1,3.8,8)
    }
    // Ribbed wheel well, captive clips and the return behind the tyre.
    for(const j of [2,6,12,22,32,49,60,70,76,80]){
      const u=j/(rim.length-1)
      const fastener=(d,o)=>lip(u,[d,1+22*(d-9)/276+o])
-     body.tube(RUBBER,[.104,.108,.117],times(8,t=>fastener(27+t*182,-2)),3.1,7)
+     body.tube(RUBBER,[.104,.108,.117],times(8,t=>fastener(30+t*179,-2)),3.1,7)
      for(const d of [51,170]){
        body.shell(BLACK,black,fastener(d,-1),fastener(d,-6),8.1,7.3,10)
        body.shell(METAL,steel,fastener(d,-6),fastener(d,-7),3.7,3.55,6)
@@ -75,15 +77,18 @@ function sideSkin(body,glass,s){
    })
  }
  for(const [a,b,n] of [[-1730,edges[0],6],[edges[1],edges[2],88],[edges[3],rearJoint,4]]){
-   const qs=times(n,u=>flankZ(mix(a,b,u)))
-   if(a!==edges[3]){body.patch(PAINT,blue,n,27,(u,v)=>dorsal(qs[Math.round(u*n)],6+6*v));continue}
+   // The arch beside it has other rows, so a shared edge shows pinholes.
+   // Reach 1.5 mm under the arch and a quarter of a millimetre in.
+   const under=u=>u===0&&a!==-1730?-1:u===1&&b!==rearJoint?1:0
+   const qs=times(n,u=>flankZ(mix(a,b,u)+1.5*under(u))),side=(u,t)=>{const p=dorsal(qs[Math.round(u*n)],t);if(under(u))p[0]-=s*.25;return p}
+   if(a!==edges[3]){body.patch(PAINT,blue,n,27,(u,v)=>side(u,6+6*v));continue}
    // Behind the rear wheel the black valance reaches round to the arch.
    const cut=qs.map(q=>section(q,212-.2*(rearJoint-q)))
-   body.patch(PAINT,blue,n,22,(u,v)=>{const i=Math.round(u*n);return dorsal(qs[i],mix(6,cut[i],v))})
-   body.patch(45,[.168,.171,.18],n,5,(u,v)=>{const i=Math.round(u*n);return dorsal(qs[i],mix(cut[i],12,v))})
+   body.patch(PAINT,blue,n,22,(u,v)=>{const i=Math.round(u*n);return side(u,mix(6,cut[i],v))})
+   body.patch(45,[.168,.171,.18],n,5,(u,v)=>{const i=Math.round(u*n);return side(u,mix(cut[i],12,v))})
  }
  // Shut line between quarter panel and bumper, from the lamp to the arch.
- body.tube(RUBBER,[.03,.05,.08],times(40,u=>{const z=mix(1579,1268,u),y=mix(756,713,Math.pow(u,1.5));return point(z,y,s,-.35)}),1.0,5)
+ body.tube(RUBBER,shut,times(40,u=>{const z=mix(1579,1268,u),y=mix(756,713,Math.pow(u,1.5));return point(z,y,s,.2)}),1.5,5)
  // One narrow inner transition buries any sub-millimetre tessellation gap
  // between the cut panels, shadowed like the return of a pressed wing.
  body.patch(PAINT,blue,top.length-1,1,(u,v)=>{
@@ -105,7 +110,7 @@ function shutLines(body,s){
    const width=1+.22*smooth(322,223,p[1])-.12*smooth(642,842,p[1])
    return point(p[0]+dz*r*width,p[1]+dy*r*width,s,h)
  }
- body.patch(RUBBER,seamInk,path.length-1,3,(u,v)=>reveal(u,(v-.5)*3.3,.52+.23*Math.abs(2*v-1)))
+ body.patch(RUBBER,shut,path.length-1,3,(u,v)=>reveal(u,(v-.5)*3.3,.52+.23*Math.abs(2*v-1)))
  for(const side of sides){
    const edge=[[1.41,.57],[1.55,1.08],[1.89,1.29],[2.43,1.23],[3.1,.94],[4,.01]]
    body.patch(PAINT,blue,path.length-1,5,(u,v)=>{
@@ -132,7 +137,7 @@ function shutLines(body,s){
  }
  body.patch(PAINT,blue,27,6,(u,v)=>shape(u,v*2-1,Math.sin(v*Math.PI)*1.12))
  for(const t of sides){
-   body.tube(BLACK,ink,times(32,u=>shape(u,t)),1.44,6)
+   body.tube(BLACK,shut,times(32,u=>shape(u,t)),1.44,6)
    body.patch(PAINT,blue,27,1,(u,v)=>shape(u,t,-3.3*v))
  }
  if(s>0){
@@ -144,7 +149,7 @@ function shutLines(body,s){
      p[1]+=1.3
      return p
    })
-   body.tube(BLACK,seamInk,ring,2.1,6,true)
+   body.tube(BLACK,shut,ring,2.1,6,true)
  }
 }
 function sills(body,s){

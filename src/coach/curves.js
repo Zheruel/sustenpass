@@ -2,8 +2,12 @@
 // metres once on assembly. A longitudinal curve is shared by adjacent panels.
 import {Kit,plus,normalize,cross,tau} from '../model.js'
 import {add,mult} from '../graphics.js'
+import {cloth} from './packed.js'
 import {mix,smooth,clamp} from '../route.js'
 
+// What fills the gap between two painted panels. finish.js knows it by this
+// colour and shades it as paint that light hardly reaches, not as black.
+export const shut=[8/255,9/255,11/255]
 export const steel=[.419,.46,.501],deep=[.011,.012,.017],trim=[.139,.148,.158]
 export const times=(n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n,i))
 export function mount(dst,src){
@@ -153,7 +157,7 @@ export function mould(dst,k,c,outline,at,depth,holes=[],bead=0){
  for(const z of [0,depth]){
    const id=dst.p.length/3,origin=at(0,0,z)
    const n=normalize(cross(add(at(10,0,z),origin,-1),add(at(0,10,z),origin,-1)))
-   for(const p of flat)dst.vertex(at(p[0],p[1],z),n,c,k,...p)
+   for(const p of flat)dst.vertex(at(p[0],p[1],z),n,c,k,...(cloth(k)?[p[0]*.1,p[1]*.1]:p))
    for(const [a,b,d]of triangles)dst.index.push(id+a,id+b,id+d)
  }
  for(const loop of rings){

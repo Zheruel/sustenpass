@@ -24,11 +24,14 @@ test('every page is addressable, slots are unique and crossing a border keeps th
 
 test('baked probe counts and coverage follow the surveyed road',()=>{
  const road=new Road(new Float32Array(data('line')),[])
- const light=new Uint8Array(data('indirect'))
- assert.equal(light.length,(1+Math.ceil(road.end/4))*48)
- const occlusion=light.filter((_,i)=>i%4===3)
- assert.ok(occlusion.some(x=>x>95)&&occlusion.some(x=>x<12))
- for(let i=0;i<light.length;i+=4)assert.ok(light[i]&&light[i+1]&&light[i+2])
+ for(const sun of ['indirect','indirect-evening']){
+  const light=new Uint8Array(data(sun))
+  assert.equal(light.length,(1+road.end)*96)
+  // Traced out to the skyline, even an open meadow loses some sky.
+  const occlusion=light.filter((_,i)=>i%4===3)
+  assert.ok(occlusion.some(x=>x>140)&&occlusion.some(x=>x<30)&&occlusion.every(x=>x>5))
+  for(let i=0;i<light.length;i+=4)assert.ok(light[i]&&light[i+1]&&light[i+2])
+ }
 })
 
 test('rock and roots reference vertices inside their own atlas tiles',()=>{
@@ -61,9 +64,8 @@ test('predict ahead in both directions, respect photo lock and leave ample headr
  const f=new Fit({optics:{hdr:true}})
  Object.assign(f,{now:5000,ready:true,i:7,model:{a:2,b:3}})
  f.i=9
- const auto=f.scale()
- f.upscale=1;assert.ok(f.scale()>auto)
- f.upscale=0;f.i=7
+ assert.ok(f.scale()>1)
+ f.i=7
  const uphill={u:30,s:3050,direction:1},downhill={u:30,s:3820,direction:-1}
  f.hold=true;f.predict(uphill);assert.equal(f.want,null)
  f.hold=false;f.predict({...uphill,s:2800});assert.equal(f.want,null)

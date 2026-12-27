@@ -33,12 +33,13 @@ export function blades(){
 }
 
 const vertex=`
+ uniform vec3 lodShift;
  attribute vec3 color;
  varying vec3 vC,vP,vN;
  varying vec2 vUV;
  varying float vLight;
  void main(){
-  float d=distance(instanceMatrix[3].xyz,cameraPosition);
+  float d=distance(instanceMatrix[3].xyz,(cameraPosition+lodShift));
   float near=1.-smoothstep(${near}.,${far}.,d);
   vec3 p=position;
   p.z=mix(-.003,position.z,near);
@@ -54,7 +55,7 @@ const fragment=`
  uniform sampler2D wood;
  void main(){
   vec3 n=normalize(vN);
-  float d=distance(cameraPosition,vP);
+  float away=distance(cameraPosition,vP),d=distance(cameraPosition+lodShift,vP);
   vec2 woodUV=vec2(vUV.y*.032,vUV.x*.488+vC.b);
   float grain=texture2D(wood,woodUV).g;
   float edge=smoothstep(.0,.112,min(vUV.x,1.-vUV.x));
@@ -64,7 +65,7 @@ const fragment=`
   float vis=shadeAt(vP,n);
   vec3 light=lit(base,n,vis,.872);
   light+=base*skyLight(vec3(.103,.082,.069))*(1.-vis*.71);
-  gl_FragColor=vec4(fogged(light,vP,d),1.);
+  gl_FragColor=vec4(fogged(light,vP,away),1.);
  }`
 
 export function fitLouvres(stage,panels){
@@ -84,7 +85,7 @@ export function fitLouvres(stage,panels){
   frustum.setFromProjectionMatrix(matrix,camera.coordinateSystem,camera.reversedDepth)
   let count=0
   for(const p of panels){
-   if(camera.position.distanceToSquared(p.center)>far*far)continue
+   if(stage.eye.distanceToSquared(p.center)>far*far)continue
    ball.center=p.center
    if(!frustum.intersectsSphere(ball))continue
    mesh.setMatrixAt(count,p.m);mesh.setColorAt(count++,p.colour)

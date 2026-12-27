@@ -33,12 +33,13 @@ export function treeRoots(stage,trees,shapes){
    vec3 c=lit(tint,n,shadeAt(vP,n),mix(.57,.91,vC.x));
    gl_FragColor=vec4(fogged(c,vP,length(cameraPosition-vP)),1.);
  }`,`
+ uniform vec3 lodShift;
  varying vec2 vUV;
  varying vec3 vC,vP,vN;
  void main(){
    vec3 o=instanceMatrix[3].xyz;
    vec3 p=position;
-   p.y-=.24*smoothstep(29.,49.,distance(o,cameraPosition));
+   p.y-=.24*smoothstep(29.,49.,distance(o,(cameraPosition+lodShift)));
    vP=(instanceMatrix*vec4(p,1.)).xyz;
    vN=normalize(mat3(instanceMatrix)*normal);
    vC=vec3(smoothstep(-.01,.087,p.y));

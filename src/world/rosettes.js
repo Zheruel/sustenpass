@@ -78,7 +78,7 @@ export const leavesVertex=`
    vec4 m;
    if(!plot(p,m)||m.g<.092)return;
    vec3 base=vec3(p.x,m.r+origin.y-.025,p.y);
-   float d=distance(cameraPosition,base)*grass;
+   float d=distance((cameraPosition+lodShift),base)*grass;
    float wet=wetSite(p);
    float ripe=fract(root.z*.934+offset.w);
    float size=clamp(m.g*1.05,.17,.48)*(.68+.49*ripe)*smoothstep(.445,.674,wet);
@@ -87,7 +87,7 @@ export const leavesVertex=`
    size*=1.-.86*flattened(p);
    float a=root.w+offset.w*6.283;
    vec3 q=position*size;
-   vec2 swing=breeze(p,t).xy;
+   vec2 swing=breeze(p,t).xy+wake(p)*.8;
    q.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*q.xz+swing*q.y*q.y*.46;
    vec3 at=base+q;
    gl_Position=projectionMatrix*(viewMatrix*vec4(at,1.));

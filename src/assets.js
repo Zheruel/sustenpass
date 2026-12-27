@@ -68,7 +68,7 @@ export async function documentData(name){
  return encoded(path)
 }
 async function picture(key){
- const type=['barkN','crown','forest','forestN','twigs','twigsN','leaves','herbs','turf','turfN','shrub','shrubN','camper','bays','facing','frontages'].includes(key)?'webp':key==='details'?'png':'jpg'
+ const type=['barkN','crown','forest','forestN','twigs','twigsN','leaves','herbs','turf','turfN','shrub','shrubN','flora','camper','bays','frontages'].includes(key)?'webp':key==='details'?'png':'jpg'
  const dir=key.startsWith('page')||['valley','valleyMip','slopesMip','relief','evening','slopes','canopy','details'].includes(key)?'data/':'art/'
  const path=dir+key+'.'+type
  if(import.meta.env?.PROD){

@@ -2,7 +2,7 @@ import * as T from 'three'
 import {vec,common} from './graphics.js'
 import {pineLimbs} from './world/limbs.js'
 import {shoots} from './shoots.js'
-import {wind} from './world/wind.js'
+import {wind,wake} from './world/wind.js'
 import {grainy} from './world/land.js'
 import {tone} from './world/tone.js'
 
@@ -28,7 +28,7 @@ function shapes(buf){
  * needles and leaves. id 0 to 1, species 0 spruce, 1 larch, 2 broadleaf. */
 export const coat=`
  vec3 coat(float id,float id2,float species){
-  vec3 a=species<.5?mix(vec3(.68,.70,1.02),vec3(.86,.77,.88),id):species<1.5?mix(vec3(.84,.82,.95),vec3(.96,.86,.88),id):mix(vec3(.78,.78,.95),vec3(.96,.86,.92),id);
+  vec3 a=species<.5?mix(vec3(.68,.70,1.02),vec3(.86,.77,.88),id):species<1.5?mix(vec3(.84,.82,.95),vec3(.96,.86,.88),id):mix(vec3(.80,.74,.98),vec3(.93,.82,.97),id);
   return a*mix(.8,1.17,id2);
  }
  vec3 foliage(vec2 p,float species){
@@ -41,11 +41,11 @@ export const coat=`
   // Stable by root in both the branch mesh and its distant impostor.
   float flush=smoothstep(.57,.98,grove*.41+seed.y*.59);
   float faded=smoothstep(.79,.98,seed.x)*(.32+.68*grove);
-  c*=mix(vec3(1.),vec3(1.19,1.105,.897),flush);
-  c*=mix(vec3(1.),species<.5?vec3(1.38,.954,.79):vec3(1.13,1.02,.92),faded);
-  return c*mix(vec3(.87,.958,1.095),vec3(1.15,1.066,.966),grove);
+  c*=mix(vec3(1.),vec3(1.07,1.055,.93),flush);
+  c*=mix(vec3(1.),species<.5?vec3(1.17,.97,.86):vec3(1.05,1.0,.95),faded);
+  return c*mix(vec3(.87,.958,1.095),vec3(1.055,1.035,.98),grove);
  }`
-const vertex=common+wind+coat+`
+const vertex=common+wind+wake+coat+`
 attribute vec4 origin,form,light;
 #ifdef BLADES
  attribute vec4 mx,my,mz,cover,tip;
@@ -69,7 +69,7 @@ varying vec3 world,paint,vN,vT;
 varying vec4 vKind;varying vec3 vLight;
 varying vec2 coord;
 void main(){
-  float far=length(origin.xz-cameraPosition.xz);
+  float far=length(origin.xz-(cameraPosition+lodShift).xz);
   if(far>72.){gl_Position=vec4(3.,3.,3.,1.);return;}
   mat2 turn=mat2(form.y,form.z,-form.z,form.y)/form.x;
   #ifdef BLADES
@@ -94,7 +94,7 @@ void main(){
   #ifdef HARDWOOD
     vec2 cp=turn*shootCenter.xz*form.x;
     vec3 centre=vec3(cp.x,shootCenter.y*origin.w,cp.y+shootCenter.y*form.w);
-    detail=smoothstep(0.,min(1.55,twigRange*.48),twigRange-length((origin.xyz-cameraPosition)+centre));
+    detail=smoothstep(0.,min(1.55,twigRange*.48),twigRange-length((origin.xyz-(cameraPosition+lodShift))+centre));
     #ifndef BLADES
       if(style<1.5&&detail>.999){gl_Position=vec4(3.,3.,3.,1.);return;}
     #endif
@@ -118,10 +118,12 @@ void main(){
    float broken=1.-smoothstep(.028,.115+.076*alpine,seed);
    float size=fract(limb*217.38+phase*.057);
    float joint=smoothstep(.04,.40,out0)*nearWeight;
-   float growth=joint*(.065+.43*(size-.5)-.69*broken);
+   // Shared branch IDs keep every needle attached to its limb.
+   float leanSide=dot(q,vec2(.86,.51))/max(.05,form.x);
+   float growth=joint*(.056+.49*(size-.5)-.75*broken+.11*leanSide*alpine);
    // Lower branches sag under older needles, leaders reach for the sun.
    float sweep_=sin(phase*1.61+limb*17.);
-   world.y+=joint*form.x*(.27*(y-.52)+.18*sweep_)*out0;
+   world.y+=joint*form.x*(.31*(y-.52)+.20*sweep_)*out0;
    world.xz+=joint*vec2(-q.y,q.x)*.18*sweep_;
    world.xz+=q*growth+vec2(.11,-.052)*alpine*form.x*y*y;
    world.y+=form.x*joint*(.52*(seed-.5)-.21*broken)*min(1.,out0*1.7);
@@ -129,12 +131,15 @@ void main(){
   bool leafy=style<1.5;bool broad=style>.5&&style<1.5;
   // Trunks give way to a gust slowly, boughs swing after them, leaves shiver.
   vec3 air=breeze(origin.xz,t),near=breeze(world.xz,t);
+  // Only the free ends low down feel the car.
+  vec2 pass_=wake(world.xz)*smoothstep(.02,.4,out0)*(1.-smoothstep(2.,6.,world.y-carPos.y));
+  world.xz+=pass_*.22;near.xy+=pass_*1.4;near.z=min(1.,near.z+length(pass_));
   #ifdef HARDWOOD
    // Carry the wood with its leaves. Movement at the trunk vanishes at
    // the collar and reaches the full gust at the last fork.
    world.xz+=air.xy*(.11+.012*origin.w)*y*y*1.35;
    float ease=smoothstep(.04,.71,out0);
-   vec3 wave=sin(vec3(2.1,1.7,2.6)*t*(.8+.5*near.z)+phase+world*vec3(.9,1.3,1.1));
+   vec3 wave=sin(vec3(2.1,1.7,2.6)*t+near.z*1.8+phase+world*vec3(.9,1.3,1.1));
    world+=vec3(near.x,-.35*near.z,near.y)*.234*out0+wave*(.005+.032*near.z)*ease;
    #ifdef BLADES
     float free=sin(t*12.7+dot(world.zxy,vec3(7.7,9.,5.3)))*(.001+.008*near.z);
@@ -143,13 +148,13 @@ void main(){
   #else
    world.xz+=air.xy*(.11+.012*origin.w)*y*y*.8;
    if(leafy){
-    vec3 wave=sin(vec3(2.1,1.7,2.6)*t*(.8+.5*near.z)+phase+world*vec3(.9,1.3,1.1));
+    vec3 wave=sin(vec3(2.1,1.7,2.6)*t+near.z*1.8+phase+world*vec3(.9,1.3,1.1));
     world+=vec3(near.x,-.35*near.z,near.y)*.16*out0+wave*(.01+.045*near.z)*(.3+out0);
    }
   #endif
   #ifndef BLADES
    coord=uv*2.*(leafy?1.:8.);
-   paint=(leafy?foliage(origin.xz,broad?2.:larch):vec3(1.))*abs(along.w)*2.;
+   paint=(leafy?foliage(origin.xz,broad?2.:larch)*(broad&&origin.w<6.5?vec3(.80,.74,.90):vec3(1.)):vec3(1.))*abs(along.w)*2.;
   #endif
   vec2 l=turn*light.yw;vec3 c=vec3(l.x,light.z,l.y);
   // How much of the sun gets through the crown to here, and of the sky.
@@ -245,19 +250,18 @@ void main(){
     float lichen=smoothstep(.61,.85,lean*.71+.29*edge)*(1.-max(0.,dot(n,sun)));
     base=mix(base,vec3(.39,.412,.30),.47*lichen);
   }else{
-    vec4 leaf=texture2D(twigs,coord,-.46);
+    vec4 leaf=texture2D(twigs,coord,-.26);
     // Mip levels thin out what is fine: give it back, so crowns stay full.
-    vec2 px=coord*3072.;float level=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px))))-.3);
+    vec2 px=coord*vec2(3072.,3840.);float level=max(0.,.5*log2(max(dot(dFdx(px),dFdx(px)),dot(dFdy(px),dFdy(px))))-.3);
     a=leaf.a*(1.+(broad?.065:.22)*level)*(1.-smoothstep(46.,72.,vKind.z));
     // A card seen from its edge steps back for the other one.
     vec3 f=normalize(cross(dFdx(world),dFdy(world)));a*=smoothstep(.04,.3,abs(dot(f,v)));
     // Decided before any light is worked out.
-    if(a<.12)discard;
     solid=sat((a-(broad?.44:.36))/max(fwidth(a),.1)+.5);
     #ifdef HARDWOOD
       solid*=1.-detail;
     #endif
-    if(solid<max(.03,coverageCut))discard;
+    if(a<.12||solid<max(.03,coverageCut))discard;
     vec3 m=texture2D(twigsN,coord,.15).rgb;vec2 q=m.xy*2.-1.;vec3 T_=normalize(vT-N*dot(vT,N)),B=cross(N,T_)*vKind.y;
     float side=dot(f,v)*dot(f,N)<0.?-1.:1.;
     n=normalize(T_*q.x+B*q.y+N*side*sqrt(max(.03,1.-dot(q,q))));thin=m.z;
@@ -276,6 +280,8 @@ void main(){
     base*=vec3(1.)+vec3(.18,.115,.027)*rim*shoot;
     thin*=(.77+.28*shoot)*(1.+.28*rim);
     if(broad)base*=vec3(.98,.97,1.09)*(.91+.28*thin);
+    // Needles in July are green, however warm the light behind them.
+    else base.r=min(base.r,base.g*.90);
   }
   vec3 field=daylight(world);
   // A broadleaf canopy transmits diffuse green light even in the
@@ -304,7 +310,7 @@ void main(){
      rgb=sumLight(rgb,sunTone()*vis*wax*vec3(.138,.153,.14));
     }
   #endif
-  gl_FragColor=vec4(fogged(rgb,world,length(cameraPosition-world)),solid);
+  gl_FragColor=vec4(fogged(rgb,world,length(cameraPosition-world)),wood?solid:leafCoverage(solid));
 }`
 export function nursery(stage,data){
  const list=shapes(data.trees)
@@ -317,9 +323,9 @@ export function nursery(stage,data){
  const tiles=new Map(),stands=[]
  // A cluster spans 40 metres. Compact its instances before the near
  // branch draw instead of submitting every crown for the vertex fade.
- const clip=new T.Matrix4(),frustum=new T.Frustum(),sphere=new T.Sphere()
+ const clip=new T.Matrix4(),frustum=new T.Frustum()
  ;(stage.alive||=[]).push(()=>{
-   const c=stage.camera
+   const c=stage.camera,eye=stage.eye
    c.updateMatrixWorld()
    frustum.setFromProjectionMatrix(clip.multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse))
    for(const {mesh,o,f,order} of stands){
@@ -328,9 +334,16 @@ export function nursery(stage,data){
     let count=0,changed=false
     for(let i=0;i<o.length;i+=4){
      const x=o[i],z=o[i+2],h=o[i+3]
-     if((x-c.position.x)**2+(z-c.position.z)**2>73*73)continue
-     sphere.center.set(x,o[i+1]+.5*h,z);sphere.radius=.58*h+f[i]*1.3+1
-     if(!frustum.intersectsSphere(sphere))continue
+     if((x-eye.x)**2+(z-eye.z)**2>73*73)continue
+     // Enclose the trunk and crown as a cylinder. Its projection on
+     // each frustum plane is tighter than a sphere around a tall tree.
+     const y=o[i+1]+.5*h,r=f[i]*1.45+Math.abs(f[i+3])+1.4
+     let outside=false
+     for(const plane of frustum.planes){
+      const n=plane.normal
+      if(n.x*x+n.y*y+n.z*z+plane.constant< -r-(h*.53)*Math.abs(n.y)){outside=true;break}
+     }
+     if(outside)continue
      if(order[count]!==i){
       order[count]=i;changed=true
       origin.setXYZW(count,x,o[i+1],z,h)

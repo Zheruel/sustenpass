@@ -1,7 +1,8 @@
-import {Uint16BufferAttribute} from 'three'
+import {Uint8BufferAttribute} from 'three'
 import {pos} from './graphics.js'
 import {boundary,hash,ridge} from './margin.js'
 import {clamp,mix} from './route.js'
+import {grimeShader} from './road/grime.js'
 
 // The wall leans into the hill. The mortar is set behind the individual
 // faces, which stand out further at the split crown of each stone.
@@ -38,62 +39,33 @@ export function wingStones(shell,base,wing){
  }
 }
 
-// Pack eight-metre sections of the surveyed wall with half a metre of
-// neighbour on either side. The same layout is used by tools/stoneRelief.mjs.
-export function stoneCharts(road){
- const scale=16,stride=scale*8+16,columns=16
- const height=Array(columns).fill(0),table=new Map(),wings=new Map()
- const key=(s,side)=>side*(1+Math.floor(s/8))
- const tile=(s,side,high,returns=[])=>{
-   const x=height.indexOf(Math.min(...height)),h=Math.ceil((high+1.6)*scale/4)*4
-   table.set(key(s,side),{s,x:x*stride+8,y:height[x]+scale,h,side,returns})
-   height[x]+=h
- }
+/** The return of every wall that ends in a bank, by where it starts. */
+export function wallWings(road){
+ const wings=new Map()
+ const first=Math.ceil(road.end/8)*8
  for(const side of [-1,1]){
-   const kind=side<0?'left':'right',kh=side<0?'lh':'rh'
-   const first=Math.ceil(road.end/8)*8,ends=[]
-   for(let s=0;s<road.end;s+=8){
-     let high=0
-     for(let j=0;j<8&&s+j<road.end;j++){
-       const p=road.at(s+j)
-       if(p[kind]!==3)continue
-       const q=road.at(s+j+1),end=boundary(road,q.s,side)!==3
-       high=Math.max(high,p[kh],end?0:q[kh])
-       if(p.tunnel||q.tunnel||boundary(road,p.s,side)!==3)continue
-       for(const dir of [-1,1]){
-         if(dir>0?!end:p.s>0&&boundary(road,p.s-1,side)===3)continue
-         const origin=dir>0?q.s:p.s
-         const wing=wingProfile(road,origin,side,dir,p[kh],first+4*ends.length)
-         wings.set(wingKey(origin,side,dir),wing)
-         ends.push(wing)
-       }
+   const kh=side<0?'lh':'rh';let n=0
+   for(let s=0;s<road.end;s++){
+     const p=road.at(s),high=p[kh]
+     if(boundary(road,s,side)!==3||p.tunnel)continue
+     const q=road.at(s+1),end=boundary(road,q.s,side)!==3
+     if(q.tunnel)continue
+     for(const dir of [-1,1]){
+       if(dir>0?!end:s>0&&boundary(road,s-1,side)===3)continue
+       const origin=dir>0?q.s:s
+       wings.set(wingKey(origin,side,dir),wingProfile(road,origin,side,dir,high,first+4*n++))
      }
-     if(high)tile(s,side,high)
-   }
-   for(let i=0;i<ends.length;i+=2){
-     const pair=ends.slice(i,i+2)
-     const high=Math.max(...pair.flatMap(w=>[w.at(w.start).height,w.at(w.start+3).height]))
-     tile(first+i*4,side,high,pair)
    }
  }
- const w=columns*stride,h=Math.max(...height)
- return {w,h,scale,stride,tiles:table.values(),at:(s,side)=>table.get(key(s,side)),
-   wing:(s,side,dir)=>wings.get(wingKey(s,side,dir))}
+ return (s,side,dir)=>wings.get(wingKey(s,side,dir))
 }
 
-// At the join, sample the same texel on the standing stones and the mortar.
-// Keep the chart of the stone centre even when its lip crosses a tile border.
-export function projectStones(mesh,sections,charts){
- const {geometry}=mesh,uv=geometry.attributes.uv.array
- const st=new Uint16Array(uv.length),{w,h,scale}=charts
- for(const {s,side,first,last} of sections){
-   const tile=charts.at(s,side)
-   for(let i=first*2;i<last*2;i+=2){
-     st[i]=Math.round(65535*(tile.x+(uv[i]-tile.s)*scale)/w)
-     st[i+1]=Math.round(65535*(tile.y+uv[i+1]*scale)/h)
-   }
- }
- geometry.setAttribute('stoneUV',new Uint16BufferAttribute(st,2,true))
+/** How far below the coping each vertex sits, for what runs off it. */
+export function crests({geometry},sections){
+ const uv=geometry.attributes.uv.array,crest=new Uint8Array(uv.length/2)
+ for(const {s,first,last,high,highQ} of sections)for(let i=first;i<last;i++)
+   crest[i]=Math.round(255*clamp((mix(high,highQ,clamp(uv[2*i]-s,0,1))-uv[2*i+1])/4,0,1))
+ geometry.setAttribute('crest',new Uint8BufferAttribute(crest,1,true))
 }
 
 export function mortar(batch,p,q,side,h1,h2){
@@ -103,7 +75,7 @@ export function mortar(batch,p,q,side,h1,h2){
    const l=side*(r.width+.47+batter(h))
    batch.vertex(pos(r,l,h),[r.nx??side*r.sn,0,r.nz??-side*r.c],r.s,h,[-1,0,side])
  }
- ;(batch.sections||=[]).push({s:p.s,side,first:base,last:base+4})
+ ;(batch.sections||=[]).push({s:p.s,side,first:base,last:base+4,high:h1,highQ:h2})
  batch.indices.push(base,base+1,base+2,base,base+2,base+3)
 }
 
@@ -122,26 +94,20 @@ function cut(poly,u,v,d){
  }
  return out
 }
-const neighbours=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1],[2,0],[-2,0],[0,2],[0,-2]]
+// Squared granite in courses, as the walls of the pass are built. Every edge
+// is a formula of its place, so neighbours share it, and the shader below
+// draws the same joints where the stones are too far off to be modelled.
+export const COURSE=.335
 const seedAt=(i,j,side)=>i*5611+j*164013+side*12371
-const xAt=(i,seed)=>i+.105+hash(seed)*.79
-const yAt=(j,seed)=>j+.108+hash(seed+11)*.784
-
-// A perturbed lattice keeps the blocks close in size without producing a
-// horizontal brick bond. Neighbouring stones share an edge before dressing.
+const course=(j,s)=>COURSE*(j+.26*(ridge(s*.31+j*7.13)-.5))
+const edge=(i,j,side,h)=>.5*(i+.5*(j&1)+.62*(hash(seedAt(i,j,side)+3)-.5))+.03*(ridge(h*3.1+i*1.7+j*5.3)-.5)
 function block(i,j,side){
- const seed=seedAt(i,j,side),x=xAt(i,seed),y=yAt(j,seed)
- let poly=[[-1,-1],[1,-1],[1,1],[-1,1]]
- for(const [a,b] of neighbours){
-   const id=seedAt(i+a,j+b,side)
-   const dx=xAt(i+a,id)-x,dy=yAt(j+b,id)-y
-   poly=cut(poly,dx,dy,(dx*dx+dy*dy)*.5)
+ const out=[]
+ for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]){
+   let s=edge(i+a,j,side,COURSE*(j+b));const h=course(j+b,s)
+   out.push([s,h])
  }
- return poly.map(([u,v])=>{
-   const s=(x+u)*.5,h=(y+v)*.457
-   return [s+.222*(ridge(h*2.7+s*.58)-.5)+.076*(ridge(h*9.41-s*3.47)-.5),
-           h+.198*(ridge(s*1.93+h*.73)-.5)+.064*(ridge(h*5.31+s*7.3)-.5)]
- })
+ return out
 }
 
 // Drill through the face fan, leaving a broken rim, a shaded throat and
@@ -191,7 +157,7 @@ export function fieldstone(batch,road,p,q,side,high,highQ){
  const ceiling=s=>Math.max(.038,top(s)-.067)
  const r={}
  for(let i=p.s*2-(lo===p.s?1:0);i<p.s*2+2+(hi===q.s?1:0);i++){
-   for(let j=road.start?-2:-1;j<Math.ceil(rise/.457)+1;j++){
+   for(let j=road.start?-2:-1;j<Math.ceil(rise/COURSE)+1;j++){
      let poly=block(i,j,side)
      if(road.start)poly=cut(poly,0,-1,.804)
      if(poly.length<3)continue
@@ -226,12 +192,12 @@ export function fieldstone(batch,road,p,q,side,high,highQ){
          ring.push([mix(u,a,t),mix(v,b,t)])
        }
      }
-     const depth=.049+.046*hash(seed+7)
+     const depth=.038+.044*hash(seed+7)
      const tone=.797+.288*hash(seed+19),hue=hash(seed+23)
      // A bore needs a full stone with room for its lip. Reject concave
      // or skinny fans, and keep the last stones of a return unperforated.
      const drainSlot=2+Math.floor(hash(Math.floor(i/8)*57+side*490)*4)
-     const bore=!road.start&&j===0&&i%8===drainSlot&&y>.144&&y<.39
+     const bore=!road.start&&j===0&&i%8===drainSlot&&y>.1&&y<.25
        &&ring.every(([u,v],k)=>{
          const [a,b]=ring[(k+1)%ring.length]
          return (u-x)*(b-y)-(a-x)*(v-y)>.119*Math.hypot(u-a,v-b)
@@ -265,7 +231,7 @@ export function fieldstone(batch,road,p,q,side,high,highQ){
    }
  }
  const [x,y,z]=pos(p,side*(p.width+.47),high*.5)
- ;(batch.sections||=[]).push({s:p.s,side,first,last:batch.p.length/3,x,y,z,start:startIndex,end:batch.indices.length})
+ ;(batch.sections||=[]).push({s:p.s,side,first,last:batch.p.length/3,high,highQ,x,y,z,start:startIndex,end:batch.indices.length})
 }
 
 // A long face may cross the whole view. Draw only the relief close
@@ -275,7 +241,7 @@ export function nearStones(stage,mesh,rows){
  stage.chunk(mesh,center,radius,26)
  stage.alive.push(()=>{
    if(!mesh.visible)return
-   const {x,y,z}=stage.camera.position
+   const {x,y,z}=stage.eye
    let start=-1,end=0
    for(const a of rows){
      if((a.x-x)**2+(a.y-y)**2+(a.z-z)**2>24*24)continue
@@ -291,17 +257,19 @@ export function nearStones(stage,mesh,rows){
 // come into view. Only the backing goes into reflection probes.
 export const stoneVertex=`
   attribute vec3 color;
-  attribute vec2 stoneUV;
+  attribute float crest;
+ uniform vec3 lodShift;
   uniform vec3 wallEye;
-  varying vec2 vUV,vStone;
+  varying float vDrop;
+  varying vec2 vUV;
   varying vec3 vC,vP,vN;
   void main(){
     vP=position;
     vN=normal;
     vUV=uv;
-    vStone=stoneUV;
+    vDrop=crest*4.;
     vC=color;
-    float d=distance(wallEye,position);
+    float d=distance(wallEye+lodShift,position);
     if(color.x>0.){
       float drop=smoothstep(12.,22.,d);
       vP.xz-=normal.xz*(normal.y+.026)*drop;
@@ -310,14 +278,31 @@ export const stoneVertex=`
   }
 `
 
-export const stoneShader=`
-uniform sampler2D rock,rockN,earth,concrete,concreteN,facing;
+export const stoneShader=grimeShader+`
+#define COURSE_ ${COURSE}
+uniform sampler2D rock,rockN,earth,concrete,concreteN;
 uniform vec3 wallEye;
-varying vec2 vStone;
+// hash() of margin.js, to find the weep holes drain() has drilled.
+float drawn(int i){uint x=uint(i^0x79a47)*1597334677u;x=(x^(x>>16))*2246822519u;return float(x^(x>>13))/4294967296.;}
+varying float vDrop;
+// The layout of block() above, joint for joint.
+float ridge_(float x){float i=floor(x),w=x-i;int k=int(i);return mix(drawn(k),drawn(k+1),w*w*(3.-2.*w));}
+float course(int j,float s){return COURSE_*(float(j)+.26*(ridge_(s*.31+float(j)*7.13)-.5));}
+float edge_(int i,int j,int side,float h){return .5*(float(i)+.5*float(j&1)+.62*(drawn(i*5611+j*164013+side*12371+3)-.5))+.03*(ridge_(h*3.1+float(i)*1.7+float(j)*5.3)-.5);}
+// Distance to the left, right, lower and upper joint, and the stone's seed.
+vec4 stoneAround(vec2 st,int side,out int seed){
+  int j=int(floor(st.y/COURSE_));
+  if(st.y<course(j,st.x))j--;else if(st.y>course(j+1,st.x))j++;
+  int i=int(floor(st.x*2.-.5*float(j&1)));
+  float a=edge_(i,j,side,st.y),b=edge_(i+1,j,side,st.y);
+  if(st.x<a){i--;b=a;a=edge_(i,j,side,st.y);}else if(st.x>b){i++;a=b;b=edge_(i+1,j,side,st.y);}
+  seed=i*5611+j*164013+side*12371;
+  return vec4(st.x-a,b-st.x,st.y-course(j,st.x),course(j+1,st.x)-st.y);
+}
 void main(){
     bool joint=vC.x<0.;
-    float d=distance(cameraPosition,vP);
-    float detail=distance(wallEye,vP);
+    float away=distance(cameraPosition,vP),d=distance((cameraPosition+lodShift),vP);
+    float detail=distance(wallEye+lodShift,vP);
     vec3 n=normalize(vec3(vN.x,.134,vN.z));
     vec2 axis=vN.xz;
     float ao=1.,soak=0.;
@@ -336,15 +321,28 @@ void main(){
       rough=mix(rough,texture2D(rock,bed).g,transition);
       grit=mix(grit,texture2D(earth,bed*1.53).g,transition);
     }
+    // Water comes through in places, with long dry stretches between them,
+    // and at the weep holes, one or none to every four metres.
+    float wetland=smoothstep(.44,.61,nz(vec2(st.x*.083,7.+3.*sign(vC.b)))+.3*(nz(vec2(st.x*.43,3.))-.5));
+    float outlet=0.,below=0.;
+    if(d<220.){
+      int side=vC.b<0.?-1:1,cell=int(floor(st.x*.25)),slot=8*cell+2+int(drawn(cell*57+side*490)*4.),seed=slot*5611+side*12371;
+      vec2 hole=vec2(.25*(2.*float(slot)+1.+.62*(drawn(seed+3)+drawn(seed+5614)-1.)),.168);
+      vec2 o=st-hole;o.x+=.09*(nz(st*vec2(3.1,5.3))-.5);below=-o.y;
+      float leaks=smoothstep(.45,.7,drawn(cell*31+side*7)+.3*wetland);
+      outlet=leaks*(1.-smoothstep(.03+.3*max(0.,below),.13+.55*max(0.,below),abs(o.x)))*smoothstep(-.12,.03,below);
+    }
     float seep=nz(st*vec2(1.59,.281))*.71+.29*macro.y;
     float tide=1.-smoothstep(.016,.54,st.y+.23*(macro.x-.5)+.22*(grit-.469));
     float run=smoothstep(.53,.87,seep+.149*(rough-.33)+.11*(grit-.43));
-    float damp=.47*tide+.63*run;
-    float moss=smoothstep(.651,.941,.57*seep+.35*tide+.27*macro.x+.183*(grit-.42));
+    tide*=.12+.88*max(wetland*smoothstep(.3,.62,macro.x+.3*(rough-.3)),outlet);
+    run*=.35+.65*wetland;
+    float damp=.55*tide+.63*run,seam=joint?1.:0.;
+    float moss=smoothstep(.651,.941,.57*seep+.35*tide+.27*macro.x+.183*(grit-.42))*(.2+.8*wetland);
     if(joint||transition>=1.){
       // A recessed, trowelled bed runs continuously behind the stone.
-      base=vec3(.99,.99,.976)*(.411+.36*(rough-.304)+.17*(grit-.42));
-      ao=.78;
+      base=vec3(1.,.985,.95)*(.60+.40*(rough-.304)+.24*(grit-.42));
+      ao=.92;
     }else{
       vec3 surface=normalize(cross(dFdx(vP),dFdy(vP)));
       if(dot(surface,n)<0.)surface=-surface;
@@ -359,8 +357,9 @@ void main(){
       vec3 tint=mix(vec3(.99,1.,1.014),vec3(1.158,.978,.796),hue);
       base=max(.139,quartz)*vC.r*tint;
       float edge=vC.g+.43*(rough-.339)+.29*(grit-.45);
-      ao=clamp(.24+edge*.831,.582,1.05);
+      ao=clamp(.24+edge*.831,.74,1.05);
       float mortar=(1.-smoothstep(.543,.63,edge))*smoothstep(.43,.69,vC.r);
+      seam=1.-smoothstep(.56,.74,edge);
       base=mix(base,vec3(.484,.476,.446)*(.545+.72*grain+.38*grit),mortar);
       float veins=abs(.66*nz(uv*vec2(4.3,1.42))+.26*flake+.26*grit-.48);
       base+=vec3(.095,.091,.083)*(1.-smoothstep(.004,.033,veins))*(1.-smoothstep(8.,21.,d))*vC.r;
@@ -369,25 +368,63 @@ void main(){
       normal=normalize(surface+vec3(-axis.y*tooth.x,tooth.y,axis.x*tooth.x));
     }
     if(transition>0.){
-      vec4 field=texture2D(facing,vStone);
-      vec2 grad=(field.rg-.5)*vec2(sign(vC.b),1.);
-      vec3 plane=normalize(n+vec3(-axis.y*grad.x,grad.y,axis.x*grad.x)*2.65);
-      float bed=.435+.413*(rough-.304)+.293*(grit-.42);
-      base=mix(base,vec3(1.,.994,.979)*bed*field.b*1.367,transition);
-      ao=mix(ao,.853+.237*field.a,transition);
+      int id;vec4 near_=stoneAround(st,vC.b<0.?-1:1,id);
+      vec2 px=max(fwidth(st),vec2(.0015));
+      // A joint two centimetres wide, thinner than a pixel from afar: its
+      // darkness is spread over the pixel, so it fades without a flicker.
+      vec2 gap=min(near_.xz,near_.yw),line=(1.-smoothstep(vec2(.011)-px*.5,vec2(.013)+px,gap))*min(vec2(1.),.024/px);
+      float joint_=max(line.x,line.y);
+      // Rock-faced: each stone swells towards its middle and leans its own way.
+      vec2 swell=(1.-smoothstep(vec2(.0),vec2(.075)+px,gap))*vec2(near_.x<near_.y?-1.:1.,near_.z<near_.w?-1.:1.)*min(vec2(1.),.07/px);
+      vec2 lean=(vec2(drawn(id+61),drawn(id+97))-.5)*.34,rub=(texture2D(rockN,uv).rg*2.-1.)*.55;
+      vec2 grad=swell*.62+lean+rub;
+      vec3 plane=normalize(n+vec3(-axis.y*grad.x,grad.y,axis.x*grad.x));
+      float bed=.455+.413*(rough-.304)+.293*(grit-.42);
+      float shade_=.80+.36*drawn(id+19),hue_=smoothstep(.80,1.05,drawn(id+23));
+      vec3 tint_=mix(vec3(.99,1.,1.014),vec3(1.16,.985,.80),hue_);
+      base=mix(base,bed*shade_*tint_*mix(1.,.46,joint_),transition);
+      seam=mix(seam,joint_,transition);
+      ao=mix(ao,1.04-.22*joint_,transition);
       normal=normalize(mix(normal,plane,transition));
     }
     base*=.86+.234*macro.x+.127*(macro.y-.42);
     base=mix(base,base*vec3(.772,.841,.538),moss*.71);
     base*=1.-min(.47,damp*.394);
-    soak=clamp(run*.28,0.,1.);
+    weatherStone(base,vP,n,st.y,d,joint?.7:.4,.2);
+    float keep=1.-smoothstep(80.,220.,d);
+    if(keep>0.){
+      // Rain sheets off the coping and draws dark tracks down the face, each
+      // with its own width and reach. It keeps to the joints, spreads over a
+      // stone and gathers again below. Where the hill drains there are many.
+      float bend_=st.x+.22*(nz(st*vec2(1.9,2.7))-.5);
+      float lane=.62*nz(vec2(bend_*1.9,3.7))+.38*nz(vec2(bend_*6.3,8.));
+      float reach=.35+1.7*wetland+3.4*smoothstep(.3,.75,nz(vec2(st.x*.93,19.)))*(.35+.65*wetland);
+      float fall=1.-smoothstep(.25,1.,vDrop/reach+.25*(grit-.42));
+      float thread=grime(vec2(bend_*.9,-vDrop*.23)).g;
+      float track=smoothstep(.54-.16*wetland,.74-.14*wetland,lane+.3*thread+.16*seam)*fall;
+      float sill=(1.-smoothstep(.04,.42,vDrop+.5*(lane-.5)))*smoothstep(.3,.6,nz(vec2(st.x*.9,11.)));
+      base*=mix(vec3(1.),vec3(.60,.61,.575),max(track*(.8+.2*seam)*(.7+.3*wetland),sill*.55)*keep);
+      // Lime from the mortar, below a joint here and there and at the holes.
+      float chalk=smoothstep(.7,.84,nz(vec2(bend_*3.1,41.)))*smoothstep(.42,.7,nz(vec2(st.x*.37,7.)))*fall;
+      base=mix(base,vec3(.66,.655,.62),chalk*(joint?.45:.3)*(.45+thread)*keep);
+      float wash=outlet*smoothstep(-.02,.05,below);
+      base*=mix(vec3(1.),vec3(.33,.33,.285),wash*(.7+.3*thread)*keep);
+      base=mix(base,vec3(.68,.665,.6),outlet*smoothstep(.62,.8,nz(st*vec2(9.,1.7)))*.6*keep);
+      // Moss sits in cushions where it stays damp: low joints of wet places
+      // and round an outlet, climbing the joints, never in a band.
+      float home=max(outlet*.95,wetland*smoothstep(.36,.62,nz(vec2(st.x*.61,23.))));
+      float climb=1.-smoothstep(.12,.35+1.1*home,st.y+.5*(macro.x-.5)-.45*seam*home);
+      float cushion=smoothstep(.44,.7,nz(st*vec2(2.4,3.3)+5.)+.35*(grit-.42)+.16*seam);
+      base=mix(base,vec3(.2,.245,.115)*(.6+1.*grit),climb*home*cushion*mix(.5,.92,seam)*keep);
+    }
+    soak=clamp(run*.28+.2*outlet,0.,1.);
     float vis=shadeAt(vP,n);
     vec3 col=lit(base,normal,vis,ao);
     if(soak>.02&&d<80.){
-      vec3 e=(cameraPosition-vP)/d,r=reflect(-e,normal);
+      vec3 e=(cameraPosition-vP)/away,r=reflect(-e,normal);
       float gloss=soak*(1.-smoothstep(32.,80.,d));
       col+=gloss*skyColour(vec3(r.x,abs(r.y),r.z))*(.043+.132*pow(1.-sat(dot(e,n)),4.));
       col+=gloss*sunTone()*vis*pow(max(0.,dot(r,sun)),24.)*.37;
     }
-    gl_FragColor=vec4(fogged(col,vP,d),1.);
+    gl_FragColor=vec4(fogged(col,vP,away),1.);
 }`

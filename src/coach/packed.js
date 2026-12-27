@@ -1,5 +1,9 @@
 import * as T from 'three'
 
+/** Leather, suede, vinyl, carpet, perforated hide, carbon and knit carry
+ * centimetres along the panel in uv, so that grain and weave never stretch. */
+export const cloth=k=>k===24||k===25||k===26||k===30||k===35||k===36||k===37
+
 // Read the local mesh cache built by tools/coach.mjs. Small signed deltas keep
 // neighbouring patches together through gzip. Normals retain 16 bits per axis
 // so polished paint still reflects smooth horizons.
@@ -53,7 +57,7 @@ export function uncrate(buffer){
      const k=kind[i]=bytes[p+i]
      if(k===29||k===39){
        uv[b]=(uv[b]&65535)/65535;uv[b+1]=(uv[b+1]&65535)/64
-     }else if(k===8||k===43||k===11){
+     }else if(k===8||k===43||k===11||cloth(k)){
        uv[b]/=256;uv[b+1]/=256
      }else{
        uv[b]=(uv[b]&65535)/65535;uv[b+1]=(uv[b+1]&65535)/65535

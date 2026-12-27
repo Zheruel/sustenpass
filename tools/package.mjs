@@ -8,7 +8,7 @@ import {pack,packLand,surfaceKTX} from './pack-assets.mjs'
 import {Script} from 'node:vm'
 import {join,basename} from 'node:path'
 
-const root='dist',packs=join(root,packDirectory)
+const root=process.env.OUT||'dist',packs=join(root,packDirectory)
 mkdirSync(packs,{recursive:true})
 const html=join(root,'index.html')
 let markup=readFileSync(html,'utf8').replace('type="module"','defer').replaceAll(' crossorigin','')
@@ -17,19 +17,6 @@ const code=readFileSync(join(root,main),'utf8')
 // Ensure the production JS can run as a classic script in opaque frames.
 new Script(code,{filename:basename(main)})
 writeFileSync(html,markup)
-// Only the simplified body casts the player's shadow. Leave the other
-// vehicle parts in the source cache for tools that inspect the entire car.
-const car=join(root,'data/rival.bin'),mesh=readFileSync(car)
-for(let i=8;i<mesh.length;){
- const start=i,n=mesh.readUInt32LE(i),count=mesh.readUInt32LE(i+4)
- const name=mesh.toString('utf8',i+13,i+13+mesh[i+12])
- i+=13+mesh[i+12]+n*20
- for(let j=0;j<count;j++)if(mesh[i++]>127&&mesh[i++]>127)i++
- if(name==='body1'){
-  mesh.writeUInt32LE(1,4)
-  writeFileSync(car,Buffer.concat([mesh.subarray(0,8),mesh.subarray(start,i)]));break
- }
-}
 for(const key of ['wood','roof','concrete']){
  const levels=[],image=sharp(join(root,'art',key+'.jpg'))
  for(let n=1024;n>=1;n>>=1){

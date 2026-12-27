@@ -30,10 +30,12 @@ export function nextChapter(s,dir){
 /** Places worth stopping at. Stop there and look, and the name appears once. */
 export const PLACES=[
   {id:'post',s:410,name:'Gadmen, the post office',text:'The yellow bus stops here in summer. So did you.'},
+  {id:'polen',s:3004,name:'The Polish stone',text:'Interned soldiers helped to build this road. They left a plaque in 1940.'},
   {id:'saageli',s:3712,name:'Saageli',text:'The little sawmill, in the local dialect.'},
   {id:'wenden',s:4745,name:'Over the Wendenwasser',text:'The stream comes down from the Wenden glacier.'},
   {id:'feldmoos',s:7434,name:'Feldmoos',text:'The old mule road climbed here in twenty-two hairpins.'},
   {id:'stein',s:11020,name:'Steingletscher',text:'Around 1825 the glacier came so far down that the road had to move.'},
   {id:'himmelrank',s:12226,name:'Himmelrank',text:'The road seems to end in the sky. It turns instead.'},
-  {id:'pass',s:16040,name:'Sustenpass, 2224 m',text:'Opened in 1945, built for cars from the first day.'}
+  {id:'pass',s:16040,name:'Sustenpass, 2224 m',text:'Opened in 1945, built for cars from the first day.'},
+  {id:'grenze',s:16264,name:'Bern and Uri',text:'The border runs through the middle of the tunnel.'}
 ]

@@ -83,6 +83,19 @@ function gapBehind(road,s,side,y){
  for(let n=0;n<2;n++){const a=calmRoom(road,Math.min(i+n,road.end-1),side);let j=0;while(j<DEEP&&a[j]<y)j++;if(j<DEEP)g[n]=j?(j-1+(y-a[j-1])/(a[j]-a[j-1]))*STEP:0}
  return g[0]+(g[1]-g[0])*w
 }
+// A cut never stands higher than the hill it was blasted from: where the land
+// falls away behind it, at the ends most of all, its crest comes down too.
+function hill(road,s,side){
+ if(!behind)return 99
+ const i=Math.floor(s),w=s-i,top=j=>calmRoom(road,Math.max(0,Math.min(j,road.end-1)),side)[DEEP-1]
+ return Math.max(.9,top(i)+(top(i+1)-top(i))*w+.35)
+}
+// Where masonry takes over, the rock comes down (or up) to its coping.
+function meets(road,s,side){
+ const i=Math.floor(s);let near=5,high=0
+ for(let j=Math.max(0,i-5);j<=Math.min(road.end-1,i+5);j++)if(boundary(road,j,side)===3){const d=j<s?s-j-1:j-s;if(d<near){near=Math.max(0,d);high=road.data[14*j+(side<0?11:13)]}}
+ return [smooth(0,5,near),high]
+}
 export function profile(road,p,side,snow,back=false){
  const s=p.s,i=Math.floor(s),key=side<0?'lh':'rh'
  const k=snow?5:4
@@ -90,7 +103,8 @@ export function profile(road,p,side,snow,back=false){
  const station=end?i-.0001:s
  const v=back?1:run(road,station,side,k,snow?4:3)
  const edge=clearance(s,side,snow)
- const ht=back?backHeight(road,s,side):Math.max(.12,p[key])*v
+ const [free,coping]=snow||back?[1,0]:meets(road,s,side)
+ const own=back?backHeight(road,s,side):(snow?Math.max(.12,p[key]):Math.min(Math.max(.12,p[key]),hill(road,s,side)))*v,ht=free<1?coping+.1+(own-coping-.1)*free:own
  const id=s+275*side,list=outline[snow]
  const crestBreak=(ridge(id*.33+4)-.5)*.81+(ridge(id*1.14)-.5)*.36
  // Long waves: a buttress here, a gully there, a fallen corner.
@@ -119,10 +133,16 @@ export function profile(road,p,side,snow,back=false){
      // line. A curve there bends every crack that runs down to the road.
      // Continuous, oblique planes, tied into the existing row of rock.
      // Keep the toe on the collision line and let the upper face break back.
-     const joint=ridge(id*.67-y*.53)+.53*ridge(id*.41+y*.79+3)
-     const ledge=smooth(.15,.83,y)*(.46-joint*.56)
+     const along=id+y*(.33-.58*peak)+1.4*(swell-.5)
+     const joint=ridge(along*.54-y*.28)+.53*ridge(along*.27+y*.72+3)
+     // Oblique slabs terminate at a shared fault. Only displace
+     // above the toe, within the measured clearance behind this cut.
+     const fault=smooth(.41,.59,ridge(id*.17+y*.052+5))
+     const bedding=ridge(id*.116-y*.85+fault*.5)
+     const shoulder=ridge(along*.142-y*.103+2.17)-.5
+     const ledge=smooth(.15,.83,y)*(.46-joint*.56+.39*(bedding-.5)+.78*shoulder)
      const lean=Math.max(0,.24*y),face=u<.004?0:1
-     y+=v*(top*((peak-.35)*1.15*Math.min(1,ht*.3)+(ridge(id*.51)-.5)*.5)+grain*.05*top+crestBreak*smooth(.4,1,top)*Math.min(1,ht*.31))
+     y+=v*(.12+.88*free)*(top*((peak-.35)*1.15*Math.min(1,ht*.3)+(ridge(id*.51)-.5)*.5)+grain*.05*top+(1.04*crestBreak+.68*(fault-.5)+.89*shoulder)*smooth(.4,1,top)*Math.min(1,ht*.31))
      // The land stands close behind (tools/room.mjs): bend towards that limit.
      const form=.22+swell*.7*(.25+.75*top)+top*top*.2*Math.min(1.6,ht*.3),room=back?.2+.8*top:.4+1.25*top
      const bend=set=>v*Math.sign(set)*room*(1-Math.exp(-Math.abs(set)/room))
@@ -191,17 +211,6 @@ export function escarpment(bs,side,p,q,road,snow,back=false){
  if(!snow){
    // Grass holds on where a ledge is deep enough.
    const at=road.at(p.s+.5),pts=profile(road,at,side,false,back)
-   // Broken lips where a dipping bed emerges above the road. Embed the
-   // back of the slab in the face. The collision toe remains unchanged.
-   if(!back&&h>1.8&&hash(id+747)<.54){
-    const j=6+Math.floor(hash(id+19)*(FACE-7)),b=pts[j]
-    const x=Math.hypot(b[0]-at.x,b[2]-at.z),y=b[1]-at.y-at.bank*side*x
-    const radius=.24+.64*hash(id+452)
-    if(y>.87&&x>at.width+.63){
-     const dip=.278*at.c-.181*at.sn
-     shard(bs[8],at,side,x-.18,y,radius,.14+.23*hash(id+926),.58,id+172,dip,.87+.12*hash(id+27))
-    }
-   }
    for(let j=5;j<k-3;j++){
      const seed=id+j*31,a=pts[j-1],b=pts[j],deep=Math.hypot(b[0]-a[0],b[2]-a[2]),rise=b[1]-a[1]
      if(deep<.12||rise>deep*1.6||p.y>1830||hash(seed)<.4)continue
@@ -228,10 +237,11 @@ export function escarpment(bs,side,p,q,road,snow,back=false){
   }
  }
  if(back)return
- const countLoose=snow?9:2+Math.floor(8*ridge(p.s*.195+side*7))
+ // What falls gathers below a loose spot; most of the foot is swept clean.
+ const heap=smooth(.52,.86,ridge(p.s*.105+side*7)),countLoose=snow?9:Math.floor(1+9*heap)
  for(let j=0;j<countLoose;j++){
    const seed=id+11*j
-   if(hash(seed+14)<.32)continue
+   if(hash(seed+14)<(snow?.32:.84-.79*heap))continue
    const a=road.at(p.s+hash(seed+35)),size=.017+Math.pow(hash(seed+13),2)*(snow?.14:.144)
    const x=a.width+clearance(a.s,side,snow)-.034-hash(seed+12)*.187
    if(snow&&j<2&&level>.75&&hash(seed+18)>.69){

@@ -2,12 +2,31 @@
 // the sky through screen and side windows, the sun through the same openings
 // so that its patches wander with every bend. `rad` and `clear` hold square
 // roots, as everywhere in the scene, and meet as light at the end.
+import {TILE} from './grain.js'
+const tiles=TILE.map(t=>t.toFixed(2))
 export const cabinLight=`
  uniform sampler2D inkMap;
+ uniform mediump sampler2DArray grainMap;
  uniform vec3 roadUp;
  vec3 interiorSurface(int k, vec3 base, vec3 n, vec3 v, vec3 r, float cv, vec3 env,
                          float direct, float facing, float sunR, vec3 keyTint, float ao, float fill){
     vec3 right=normalize(cross(carFront,roadUp));
+    // Centimetres along the panel, and how many a pixel covers.
+    vec2 ux=dFdx(vUV),uy=dFdy(vUV);float cm=max(length(ux),length(uy))+1e-5;
+    bool suede=k==24||k==35,skin_=k==25||k==26;
+    float layer=suede?1.:k==37?2.:k==30?3.:0.,tile=suede?${tiles[1]}:k==37?${tiles[2]}:k==30?${tiles[3]}:k==26?1.1*${tiles[0]}:${tiles[0]};
+    vec4 G=textureGrad(grainMap,vec3(vUV/tile,layer),ux/tile,uy/tile),stroke=vec4(.5);
+    vec3 pu=dFdx(vLocal),pv=dFdy(vLocal);float turn_=ux.x*uy.y-uy.x*ux.y<0.?-1.:1.;
+    vec3 along=normalize(mat3(modelMatrix)*(pu*uy.y-pv*ux.y)*turn_+1e-9),across=normalize(mat3(modelMatrix)*(pv*ux.x-pu*uy.x)*turn_+1e-9);
+    if(suede||skin_||k==30||k==37){
+      vec2 tilt=(G.xy*2.-1.)*(suede?.20:k==25?.42:k==26?.30:.55);
+      // The hand of the upholsterer: strokes in the nap and soft waves in hide.
+      stroke=textureGrad(grainMap,vec3(vUV/29.,1.),ux/29.,uy/29.);
+      tilt+=(stroke.xy*2.-1.)*(suede?.26:.10);
+      n=normalize(n+tilt.x*along+tilt.y*across);
+      if(dot(v,n)<.02)n=normalize(n+v*(.02-dot(v,n)));
+      r=reflect(-v,n);cv=sat(dot(v,n));facing=max(0.,dot(n,sun));sunR=max(0.,dot(r,sun));
+    }
     vec3 C=vP-carPos;
     vec3 local=vec3(dot(C,right),dot(C,roadUp),dot(C,-carFront));
     vec3 R=vec3(dot(r,right),dot(r,roadUp),-dot(r,carFront));
@@ -42,8 +61,6 @@ export const cabinLight=`
     vec2 dp=fwidth(texel);
     float att=1./(1.+.081*dot(dp,dp));
     float grain=(noise(floor(texel))-.5)*att;
-    float nap=0.;
-    if(k==24||k==30||k==35||k==37)nap=(fb(moment*46.)-.5)*.16+(noise(moment*340.)-.5)*.09*att+grain*.09;
     float lobe=pow(sunR,37.);
     float backfill=pow(max(0.,-.893*N.z+.45*N.y),4.);
     float rim=pow(sat(1.-cv),2.82)*(.4+.56*high);
@@ -57,58 +74,65 @@ export const cabinLight=`
     vec3 beam=sunTone();beam*=beam;beam=mix(vec3(dot(beam,vec3(.3,.6,.1))),beam,.75);
     vec3 fromSky=heaven*(.46+5.2*opened)*(1.-.75*shade);
     vec4 bankLight=roadside(vP,n);
-    fromSky=fromSky*(1.-.26*bankLight.a)+bankLight.rgb*opened*fill*(.3*heaven+.65*beam);
+    fromSky=fromSky*(1.-.34*bankLight.a)+bankLight.rgb*opened*fill*(.3*heaven+.65*beam);
     vec3 fromSun=beam*direct*facing*.82;
-    // Sun on dash and door lights the rest of the cabin from below.
-    fromSky+=beam*.075*(1.-shade)*fill*(1.-.5*N.y);
+    // Where the sun comes in it leaves a bright patch on dash, seat or door,
+    // and that patch lights whatever faces it. More comes up from the road
+    // and the bonnet through the glass, onto the pillars and the roof.
+    float dayIn=(1.-shade)*fill;
+    vec3 patch_=vec3(0.,1.04,-.76)-S*min(1.6,.36/max(.12,S.y));patch_=clamp(patch_,vec3(-.60,.58,-.98),vec3(.60,.84,.70));
+    vec3 toPatch=patch_-local;float reach_=dot(toPatch,toPatch);toPatch*=inversesqrt(reach_+1e-4);
+    float shed=sat(-toPatch.y*.8+.35)*sat(.22+.78*dot(N,toPatch))/(.11+reach_);
+    fromSky+=beam*vec3(1.04,1.,.93)*dayIn*(.040*(1.-.4*N.y)+.034*shed*smoothstep(.02,.3,S.y));
+    float upward=sat(.18-.82*N.y)*mix(.12,1.,smoothstep(.75,-.65,local.z))*high;
+    fromSky+=(beam*.115*sat(sun.y*1.4)+heaven*.21)*dayIn*upward;
     vec3 light0=sqrt(fromSky+fromSun);
     float night=(1.-.754*shade)*mix(.52,1.,fill);
     vec3 rad=base*light0;
     vec3 clear=vec3(0.);
-    if(k==24||k==35||k==37||k==30){
-      // Race-Tex and tufted carpet.
-      // Millions of short fibres: dark seen straight, a pale bloom along the
-      // edges, and strokes where a hand went over it.
-      float variance=(k==30?.62:k==37?.90:.80);
-      float bloom=pow(1.-cv,2.6)*(k==37?.55:1.);
-      // Brushing the pile rotates the broad highlight along each stroke.
-      float sweep=.5+.5*sin(thread.x*61.+fb(thread*12.)*7.);
-      float fibre=pow(sat(1.-abs(dot(N,normalize(vec3(.3+sweep,.37,1.))))),3.);
-      rad+=base*light0*(.065+.18*bloom)*fibre;
-      rad*=1.+.11*(sweep-.5)*fibre*att;
-      rad*=variance*(1.+nap*(k==37?.9:1.25)*(.55+.9*cv));
-      rad=sqrt(rad*rad+mix(base*base,vec3(.16),.35)*light0*light0*bloom*.55*(1.+nap)+beam*direct*(pow(sunR,5.)*.006+rim*.030));
-      if(k==35||k==37){
-        vec2 st=thread*(k==35?400.:729.);
-        vec2 xy=fract(st)-.5;
-        float dim=1./(1.+2.*dot(fwidth(st),fwidth(st)));
-        float hole=1.-smoothstep(.091,.249,length(xy));
-        rad*=1.-hole*dim*.68;
+    if(suede||k==37||k==30){
+      // Race-Tex, knit and tufted carpet: millions of short fibres. Dark seen
+      // straight, a pale bloom along the edges, and strokes where a hand went.
+      float bloom=pow(1.-cv,3.2)*(k==37?.40:.75);
+      float nap=suede?.34*(G.b-.5)+.24*(stroke.b-.5)+.05*(G.a-.5):k==37?.95*(G.b-.5):1.15*(G.b-.42);
+      rad*=(k==30?.66:k==37?.92:.84)*(1.+nap);
+      // Fibres that lean to the light mirror a little of the sky.
+      float sheen=pow(sat(R.y*.6+.55-.35*R.z),3.);
+      rad=sqrt(rad*rad+mix(base*base,vec3(.15),.30)*light0*light0*bloom*.50*(1.+.8*nap)
+        +aperture*aperture*sheen*(.0035+.022*bloom)*(k==37?.5:1.)
+        +beam*direct*(pow(sunR,5.)*.006+rim*.022));
+      if(k==35){
+        // Holes of a millimetre, four millimetres apart, in offset rows.
+        vec2 q=vUV/vec2(.42,.364);q.x+=.5*step(1.,mod(q.y,2.));
+        vec2 c=(fract(q)-.5)*vec2(.42,.364);
+        float hole=mix(.075,1.-smoothstep(.052-.5*cm,.052+.5*cm,length(c)),1.-smoothstep(.10,.24,cm));
+        rad*=1.-.80*hole;
       }
     }else if(k==25||k==26||k==32||k==40){
-      float smoothness=k==26?.64:k==32?.78:k==40?1.64:1.;
-      float cell=fb(thread*475.)-.5;
-      float skin=(pow(abs(cell),.5)-.36)*att;
-      rad*=1.+grain*.184+.174*cell*att;
-      rad*=.97+.07*skin;
-      float crease=abs(fb(thread*96.)-.5);
-      rad*=1.-.12*(1.-smoothstep(.01,.08,crease))*att;
-      // Hide mirrors broadly and weakly, the pores break it up.
-      clear=aperture*(.115+.42*grazing)*(1.+.28*skin*att+.30*grain)*sqrt(smoothness);
-      clear=sqrt(clear*clear+beam*direct*(lobe*.045+pow(sunR,135.)*.10)*smoothness*(1.+1.6*cell*att));
+      float smoothness=k==26?.62:k==32?.78:k==40?1.64:1.;
+      float cell=skin_?G.b-.5:0.;
+      // Pigment thins on the pebbles and gathers in the valleys.
+      if(skin_)rad*=(1.+.30*cell)*(1.+.13*(stroke.b-.5));
+      else rad*=1.+grain*.12;
+      clear=aperture*(.115+.42*grazing)*(1.+.55*cell+.20*(G.a-.5)*float(skin_))*sqrt(smoothness);
+      clear=sqrt(max(vec3(0.),clear*clear+beam*direct*(lobe*.045+pow(sunR,135.)*.10)*smoothness*(1.+1.2*cell)));
       if(k==40)clear+=aperture*.25;
     }else if(k==27||k==31||k==34||k==36){
       if(k==36){
-        vec2 uv=thread*351.;
-        float t=mod(floor(uv.x)+2.*floor(uv.y),4.);
-        float weave=t<2.?.67:1.21;
-        weave+=.21*sin(uv.x*6.2832-t*.91);
-        rad*=mix(1.,weave,1./(1.+dot(fwidth(uv),fwidth(uv))));
-        float twill=mix(1.,t<2.?.72:1.28,1./(1.+dot(fwidth(uv),fwidth(uv))));
-        clear=aperture*(.229+.55*grazing)*twill+keyTint*direct*.34*pow(sunR,155.*twill);
+        // Two by two twill, tows of two millimetres. Warp and weft mirror the
+        // screen at different angles, which is what makes the squares.
+        vec2 q=vUV/.2;float seen=1.-smoothstep(.05,.17,cm);
+        bool warp=mod(floor(q.x)+floor(q.y),4.)<2.;
+        vec3 fibre=warp?along:across;float f_=(warp?fract(q.x):fract(q.y))-.5;
+        vec3 H=normalize(v+normalize(.45*roadUp+carFront));
+        float a_=dot(H,fibre),line_=pow(sqrt(max(0.,1.-a_*a_)),26.);
+        float round_=1.-1.9*f_*f_;
+        rad*=mix(1.,round_*(.55+.95*line_),seen);
+        clear=aperture*(.21+.55*grazing)*mix(1.,.55+.9*line_*round_,seen)+keyTint*direct*.34*pow(sunR,120.);
       }else{
         float knurl=1.;
-        float brush=.93+.24*att*(.6*noise(vLocal.yz*vec2(2734.,37.))+.4*noise(vLocal.xy*vec2(31.,1900.)));
+        float resolveBrush=1.-smoothstep(.18,1.05,fwidth(vLocal.y)*2300.);
+        float brush=mix(1.,.93+.24*att*(.6*noise(vLocal.yz*vec2(2734.,37.))+.4*noise(vLocal.xy*vec2(31.,1900.))),resolveBrush);
         if(k==31){
            vec2 st=vUV*vec2(31.,6.);
            float grid=cos((st.x+st.y)*6.2832)*cos((st.x-st.y)*6.2832);
@@ -149,7 +173,7 @@ export const cabinLight=`
        night=1.-.18*shade;
     }
     // In a tunnel the instruments light the cabin: the dials
-    // in white on the wheel, the hands and the roof, the map in blue-green
+    // in white on the wheel, the hands and the roof, the map in slate blue
     // on the console, and two thin lines of light in the doors.
     float eve=shade;
     vec3 lit_=vec3(0.);
@@ -159,7 +183,7 @@ export const cabinLight=`
       float dials=sat(.28+.72*dot(N,a))*smoothstep(-.05,.55,-a.z)/(1.+13.*la);
       float map=sat(.28+.72*dot(N,b))*smoothstep(-.05,.55,-b.z)/(1.+15.*lb);
       float door=smoothstep(.45,.66,abs(local.x))*exp(-190.*(local.y-.68)*(local.y-.68))*sat(.4-N.x*sign(local.x));
-      lit_=(vec3(.50,.475,.44)*dials*(1.-.7*smoothstep(.52,.62,abs(local.x)))+vec3(.24,.66,.72)*map+vec3(.03,.10,.24)*door)*(.16+1.25*base)*eve;
+      lit_=(vec3(.50,.475,.44)*dials*(1.-.7*smoothstep(.52,.62,abs(local.x)))+vec3(.40,.55,.66)*map+vec3(.03,.10,.24)*door)*(.16+1.25*base)*eve;
     }
     float hush=(.30+.70*ao);
     return max(vec3(.003),sqrt(night*night*(rad*rad*hush*hush+clear*clear*1.5*(.35+.65*ao))+lit_*lit_*(.4+.6*ao)*1.6));

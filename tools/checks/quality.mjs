@@ -25,8 +25,8 @@ try{
    susten.freeze=true
    g.awake(true);g.mode=0
    const sequence=[]
-   for(const quality of [0,1,2]){
-    fit.upscale=quality;fit.put(10)
+   for(const step of [7,10,11,14]){
+    fit.put(step)
     for(let i=0;i<6;i++)g.frame(1/60)
     sequence.push([stage.optics.main.width,stage.optics.history.width,r.domElement.width])
    }
@@ -62,14 +62,15 @@ try{
   const {roots,rocks,pages,resident}=result.terrain
   assert.ok(result.terrain.sectors>0&&roots>0&&rocks>0&&resident>0&&resident<=16&&pages>=resident)
   assert.equal(result.initialEvenings,0)
-  assert.equal(result.evenings,2)
+  assert.equal(result.evenings,3) // relief, clear air and roadside light
   assert.deepEqual(result.fallback,['morning','morning','morning'])
   assert.deepEqual(result.latest,['mist','mist','mist'])
   assert.ok(result.first.includes(1)&&!result.first.includes(5))
   assert.ok(result.loaded.includes(3))
-  const [auto,quality,off]=result.sequence
-  if(result.hdr)assert.ok(auto[1]>auto[0]&&quality[1]>auto[1])
-  assert.equal(off[0],off[1])
+  const [native,balanced,relief,economy]=result.sequence
+  assert.equal(native[0],native[1])
+  if(result.hdr)assert.ok(balanced[1]>balanced[0]&&relief[1]>relief[0])
+  assert.equal(economy[0],economy[1])
   for(const [,out,w] of result.sequence)assert.equal(out,w)
   for(const [preset,s,dir,selected] of result.light)assert.equal(selected,preset)
   assert.deepEqual(errors,[])

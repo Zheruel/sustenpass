@@ -36,7 +36,7 @@ const villageShader=`
     float style=floor(vC.x*.5+.0001);
     vec3 col=vec3(vC.x-style*2.,vC.yz);
     vec3 eye=cameraPosition-vP;
-    float d=length(eye);
+    float away=length(eye),d=length(eye+lodShift);
     vec3 n=normalize(vN);
     n*=dot(n,eye)>0.?1.:-1.;
     vec2 uv=vUV;
@@ -58,6 +58,11 @@ const villageShader=`
         float ridge_=texture2D(wood,(board+vec2(.006,0.))*vec2(.886,.397)).g-timber.g,near=1.-smoothstep(9.,38.,d);
         float ash=fb(vec2(floor(board.x/.196)+.5,board.y*.22));
         col*=vec3(1.11,1.08,1.07)*(.324+2.031*timber)*(.721+.481*ash);
+        // Silvering on exposed grain stops under the eaves. Sheltered
+        // ends retain their warm colour, even on the same board.
+        float silver=(1.-shelter)*smoothstep(.34,.79,ash+.13*damp);
+        col=mix(col,vec3(dot(col,vec3(.32,.54,.14)))*vec3(1.16,1.15,1.13),.60*silver);
+        col*=1.-.17*shelter*(.55+damp);
         float aa=min(.24,.57*fwidth(board.x/.196));
         col*=.62+.38*smoothstep(.011-aa,.051+aa,min(seam,1.-seam));
         if(!halfTimber||ht>2.4)n=normalize(n+over_*(ridge_*2.4+.55*(smoothstep(.10,.0,seam)-smoothstep(.90,1.,seam)))*near);
@@ -134,7 +139,7 @@ const villageShader=`
       vec3 grain=texture2D(concrete,vP.xz*.52).rgb;
       col*=.66+grain.g*.82;
       col*=.91+.17*fb(vP.xz*.64);
-      reflection=skyColour(reflect(-eye/d,n))*.026*max(0.,n.y);
+      reflection=skyColour(reflect(-eye/away,n))*.026*max(0.,n.y);
     }else if(style==15.||style==33.){
       // Small chippings set into cement aggregate, divided by expansion joints.
       vec2 q=uv*(style==15.?vec2(9.12,11.46):vec2(14.,11.));
@@ -178,7 +183,7 @@ const villageShader=`
       vec2 diamond=abs(fract(p)-.5);
       if(diamond.x+diamond.y<.457*near)discard;
       col*=.82+.284*near;
-      reflection=skyColour(reflect(-eye/d,n))*(.019+.041*abs(n.y));
+      reflection=skyColour(reflect(-eye/away,n))*(.019+.041*abs(n.y));
     }else if(style==20.){
       // Window light and the pendants inside a dining room.
       vec3 p=(roomFromWorld*vec4(vP,1.)).xyz;
@@ -218,7 +223,7 @@ const villageShader=`
       float dye=.955+.118*noise(floor(cell));
       col=col*dye+vec3(.113,.121,.133)*grid;
       col=mix(col,vec3(.279,.293,.311),frame);
-      vec3 e=eye/d,r=reflect(-e,n);
+      vec3 e=eye/away,r=reflect(-e,n);
       float fres=pow(1.-sat(dot(n,e)),4.);
       vec3 gleam=mix(landGlow,skyColour(r),smoothstep(.053,.475,r.y));
       reflection=(gleam*(.113+.471*fres)+sunTone()*pow(sat(dot(r,sun)),186.)*vis*.882)*(1.-.624*frame);
@@ -267,7 +272,7 @@ const villageShader=`
     }else if(style==30.){
       // Turned aluminium. The open face of the rack catches a soft
       // vertical band of daylight between the wall and the overhang.
-      vec3 dir=reflect(-eye/d,n);
+      vec3 dir=reflect(-eye/away,n);
       float spin=dot(dir.xz,vec2(.397,-.918));
       float wear=fb(vP.xz*26.6+vP.y*vec2(7.5,-8.7));
       float scuff=fb(vec2(vP.x+vP.z,uv.y*391.4));
@@ -292,14 +297,14 @@ const villageShader=`
       col*=.621+.371*patina+.138*hammer+.262*rim;
       col=mix(col,vec3(.183,.164,.094),.69*smoothstep(.57,.872,patina)*(1.-rim));
       n=normalize(n+vec3(hammer,.82*(patina-.48),.43*hammer)*.092);
-      vec3 r=reflect(-eye/d,n);
+      vec3 r=reflect(-eye/away,n);
       float high=smoothstep(.056,.514,r.y+.21*hammer);
       vec3 bounce=mix(landGlow*.613,skyColour(r),high);
       reflection=col*(bounce*(.43+.263*rim)+sunTone()*pow(sat(dot(r,sun)),115.)*vis*1.3);
       ao=.689+.298*rim;
     }else if(style==18.){
-      float f=pow(1.-sat(dot(n,eye/d)),4.);
-      vec3 dir=reflect(-eye/d,n);
+      float f=pow(1.-sat(dot(n,eye/away)),4.);
+      vec3 dir=reflect(-eye/away,n);
       vec3 gleam=mix(landGlow,skyColour(dir),smoothstep(.05,.46,dir.y));
       reflection=gleam*col*(.366+.59*f)+sunTone()*pow(sat(dot(dir,sun)),73.)*.54*vis;
       col*=.71;
@@ -332,7 +337,7 @@ const villageShader=`
         col=mix(col,vec3(.36,.25,.18),smoothstep(.68,.86,moss*.6+streak*.4)*.55);
         float rib=smoothstep(.045+aa,.02,abs(f))*near;
         n=normalize(n+across*sign(f)*rib*.9+across*(fb(uv*vec2(1.9,.8))-.5)*.05);col*=1.-.35*smoothstep(.10,.03,f)*step(.0,f)*near;
-        vec3 e=eye/d;reflection=skyColour(reflect(-e,n))*(.10+.30*pow(1.-sat(dot(e,n)),4.))*(.4+.6*vis);
+        vec3 e=eye/away;reflection=skyColour(reflect(-e,n))*(.10+.30*pow(1.-sat(dot(e,n)),4.))*(.4+.6*vis);
       }else{
         float tall=mix(.29,.17,clay),wide=mix(.31,.18,clay),v=uv.y/tall,row=floor(v),f=v-row;
         float x=uv.x/wide+.5*mod(row,2.)+.08*noise(vec2(row,5.)),id=floor(x),g=x-id;
@@ -348,7 +353,7 @@ const villageShader=`
         // A broken grey lip along the bottom of each overlapping slate.
         float glint=smoothstep(.857,.94,lip)*(1.-smoothstep(.94,1.,lip));
         col*=1.+glint*(.08+.22*one)*near;
-        vec3 r=reflect(-eye/d,n);
+        vec3 r=reflect(-eye/away,n);
         reflection=skyColour(r)*.035*max(0.,r.y)*(.24+.76*vis);
         col=mix(col,vec3(.27,.31,.15)*(.6+.8*slate.g),smoothstep(.66,.83,moss+.085*(1.-f)*near)*.5);
         col=mix(col,vec3(.50,.50,.44),smoothstep(.70,.80,fb(uv*3.7+9.))*.30);
@@ -357,7 +362,7 @@ const villageShader=`
     }else if(style==4.){
       vec2 st=abs(uv-.5);
       float rim=max(st.x,st.y);
-      vec3 dir=reflect(-eye/max(.001,d),n);
+      vec3 dir=reflect(-eye/max(.001,away),n);
       // Each opening gets its own curtains and a recessed, shaded room.
       // Trace past the glass in the frame's basis, so curtains move against
       // the back wall as the car passes the house.
@@ -395,7 +400,7 @@ const villageShader=`
       vec3 look=normalize(dir+right*(wave-.5)*.009);
       vec3 glass=streetAt(look,n,d,col.gb)*vec3(.773,.826,.866);
       float blaze=max(0.,dot(dir,sun));glass+=sunTone()*daylight(vP).g*(5.*pow(blaze,700.)+.9*pow(blaze,40.));
-      float fres=pow(1.-sat(dot(n,eye/d)),4.);
+      float fres=pow(1.-sat(dot(n,eye/away)),4.);
       glass*=.893+.207*fract(seed*11.3);
       reflection=glass*(.504+.671*fres)+inside*(.861-.69*fres);
       vec2 reveal=uv-.081*ray;
@@ -430,7 +435,7 @@ const villageShader=`
     }
     vec3 light=lit(col,n,vis,ao);
     light+=col*skyLight(vec3(.103,.082,.069))*(1.-vis*.71);
-    gl_FragColor=vec4(fogged(light+reflection,vP,d),1.);
+    gl_FragColor=vec4(fogged(light+reflection,vP,away),1.);
   }`
 const white=[.9,.883,.849],pine=[.33,.219,.138],dark=[.137,.109,.089],zinc=[.421,.453,.474],up=[0,1,0]
 const palette=[[.444,.078,.073],[.114,.264,.216],[.244,.313,.357],[.333,.198,.113],[.476,.151,.117],[.11,.283,.325],[.573,.596,.467],[.36,.235,.15]]

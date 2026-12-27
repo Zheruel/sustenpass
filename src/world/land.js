@@ -4,6 +4,7 @@ import {coverMap,waterLight} from '../water.js'
 import {tone} from './tone.js'
 import {pageShader} from './pages.js'
 import {orthoMap} from './ortho.js'
+import {slabShader} from './slabs.js'
 
 /** What grows and lies where. The land shader, the grass and the flowers all
  * ask here, so they agree to the pixel. */
@@ -19,7 +20,7 @@ export const grainy=`
  // They lie along the ray, so the ground, a fern, a trunk and a bough share
  // the same one. Only for what is in the shade already.
  float dapple(vec3 p,float vis){
-  float far=distance(p.xz,cameraPosition.xz);
+  float far=distance(p.xz,(cameraPosition+lodShift).xz);
   if(vis>.6||far>150.)return vis;
   float wood=textureLod(canopy,(p.xz+vec2(4608.,2304.))/vec2(7680.,3072.),0.).g;
   if(wood<.03)return vis;
@@ -29,18 +30,22 @@ export const grainy=`
   float gap=smoothstep(.54,.64,textureLod(soil,vec3((q*.13+3.)*.0078125,6.),0.).r)*smoothstep(.42,.58,textureLod(soil,vec3((q*.7+11.)*.0078125,6.),0.).r);
   return max(vis,gap*smoothstep(.03,.25,wood)*(1.-smoothstep(90.,150.,far)));
  }
+ // The schist and gneiss of the pass stand nearly on end: the layers strike
+ // east-north-east and dip 75 degrees to the south-south-east. The limestone
+ // north of the valley lies almost flat. This is the normal of the layers.
+ vec3 bedding=vec3(.33,.26,.908);
  // The same folded beds cross mountains, road cuttings and fallen blocks.
  // Distances are in world metres. Keep a blurred vein when its edge is
  // smaller than a pixel, then let the larger beds take over on the skyline.
  void foliation(vec3 p,float d,float strength,inout vec3 colour,inout vec3 normal){
-  vec3 dip=normalize(vec3(-.278,1.,.181));
+  vec3 dip=bedding;
   vec2 section=vec2(dot(p,vec3(.62,.17,.76)),dot(p,dip));
   float warp=nz(section*.044)-.5,vein_=section.y+warp*1.48;
   float outer=sin(vein_*.342+warp*.9);
   float near_=1.-smoothstep(24.,138.,d);
-  float fine_=near_*(nz(section*vec2(.91,2.13)+warp)-.5);
+  float fine_=near_*(nz(section*vec2(.91,2.13)+warp)-.5),broken=smoothstep(.45,.75,nz(section*vec2(.13,.41)+3.));
   float seam_=sin(vein_*3.59+fine_+.75*outer);
-  float fracture_=1.-smoothstep(.0,.13+.003*d,abs(seam_+.27*outer));
+  float fracture_=(1.-smoothstep(.0,.13+.003*d,abs(seam_+.27*outer+.9*fine_)))*broken;
   float quartz=smoothstep(.71,.97,seam_+.20*fine_)*(.5+.5*outer);
   vec3 patina_=mix(vec3(.91,.952,1.04),vec3(1.09,1.012,.887),smoothstep(-.7,.74,outer));
   colour*=mix(vec3(1.),patina_*(1.+near_*(.18*quartz-.31*fracture_+.14*fine_)),strength);
@@ -86,8 +91,8 @@ const hills=grainy+orthoMap+pageShader+`
   broken=182.*(nz(bed*.016+3.)-.5)+104.*(nz(bed*.078)-.5);
   float hollow=clamp(-cavity,-.2,.46);
   float drift=p.y+broken+485.*hollow+210.*shelter;
-  float lies=smoothstep(2670.,2820.,drift)*smoothstep(.42,.73,n.y+.29*hollow);
-  return smoothstep(.28,.65,lies)*smoothstep(2240.,2360.,p.y);
+  float lies=smoothstep(2755.,2835.,drift)*smoothstep(.56,.74,n.y+.33*hollow);
+  return smoothstep(.36,.58,lies)*smoothstep(2240.,2360.,p.y);
  }
  float sunlight(vec3 p,vec3 n,float d,float sunAccess){
   float direct=d<570.?shadeFor(p,n,sunAccess):smoothstep(.04,.96,sunAccess);
@@ -130,7 +135,7 @@ export const reflectedLand=tone+coverMap+hills+`
 export const classify=hills+hardstandingGLSL+`
  // The side of the land one looks at: nothing is drawn out on a steep slope.
  vec2 sideOf(vec3 p,vec3 n){vec3 a=abs(n);return a.y>.72?p.xz:a.x>a.z?p.zy+17.:p.xy+41.;}
- struct Land{float dry,snow,rock,loose,wood,shade,path,water,tall,edge,hollow,form,high,plant,fine;vec3 aerial,field,raw_;vec4 marks;vec2 apron;};
+ struct Land{float dry,snow,rock,loose,wood,shade,path,water,tall,edge,hollow,form,high,plant,fine,ice;vec3 aerial,field,raw_;vec4 marks,ground,lies;vec2 apron;};
  Land survey(vec3 p,inout vec3 n,float edge,float d){
   Land g;vec2 uv=(p.xz+vec2(10000.,7000.))/vec2(20000.,16000.);
   g.raw_=texture2D(valley,uv).rgb;
@@ -140,7 +145,16 @@ export const classify=hills+hardstandingGLSL+`
   // the way grass and stones tear them.
   vec2 lie=sideOf(p,n),torn=(vec2(nz(lie*1.7),nz(lie*1.7+37.))-.5)*2.1;
   if(d<220.)torn+=(vec2(nz(lie*5.9+11.),nz(lie*5.9+53.))-.5)*.95;
-  vec4 photo=orthoTone(p.xz+torn,g.raw_);g.aerial=photo.rgb;g.fine=photo.a;g.edge=edge;g.hollow=0.;
+  vec4 photo=orthoTone(p.xz+torn,g.raw_);
+  // Cars stood on the gravel lots when the photo was taken. On level bare
+  // ground nothing may be much darker or paler than what lies around it.
+  float lot=smoothstep(.93,.975,n.y)*(1.-smoothstep(260.,420.,d));
+  if(lot>.01){
+   vec3 wide=orthoToneLod(p.xz,g.raw_,5.2).rgb,w2=wide*wide;float lw=max(dot(w2,LUMA),.002);
+   lot*=1.-smoothstep(.13,.27,(w2.g-w2.b)/lw);
+   if(lot>.01){float l=max(dot(photo.rgb,LUMA),.02),m=dot(wide,LUMA),to=clamp(l,m*.88,m*1.10);photo.rgb=mix(photo.rgb,mix(photo.rgb*to/l,wide*to/max(m,.02),.6),lot);}
+  }
+  g.aerial=photo.rgb;g.fine=photo.a;g.edge=edge;g.hollow=0.;
   float outside=smoothstep(.467,.5,max(abs(uv.x-.5),abs(uv.y-.5)));
   vec3 mesh=n;
   if(outside<1.){
@@ -164,6 +178,23 @@ export const classify=hills+hardstandingGLSL+`
    g.snow=max(g.snow,lies);g.plant*=1.-lies;
    g.aerial=mix(g.aerial,vec3(.764,.806,.866)*(.98+.00056*broken),lies);
   }
+  // Rock, ice, water and snow of the whole map, from tools/geology.mjs.
+  vec2 chart=clamp(uv,.001,.999);
+  g.ground=textureLod(soil,vec3(chart,13.),0.);g.lies=textureLod(soil,vec3(chart,14.),0.);
+  // What slid off the faces above has piled up in gullies and at their foot.
+  float piled=smoothstep(.62,.88,g.lies.r+.26*(big-.73))*smoothstep(2300.,2440.,y)*smoothstep(.45,.72,n.y)*(1.-g.plant*.8);
+  g.aerial=mix(g.aerial,vec3(.764,.806,.866),piled*(1.-g.snow));g.snow=max(g.snow,piled);g.plant*=1.-piled;
+  // Glaciers, with an edge as ragged as melting leaves it.
+  float lum_=dot(g.aerial,vec3(.31,.52,.17));
+  g.ice=smoothstep(.05,.22,g.ground.b+.09*(nz(p.xz*.031)-.5)+.05*(nz(p.xz*.13)-.5));
+  // Where the photo shows rubble, the ice lies hidden under it.
+  g.ice*=smoothstep(.26,.50,lum_+.14*(nz(p.xz*.011)-.5));
+  if(g.ice>0.){
+   float firn=smoothstep(2610.,2870.,y+190.*(nz(p.xz*.0045)-.5)+70.*(g.lies.g-.5));
+   // Old snow above, bare ice below it, grey with the grit of the summer.
+   vec3 frozen=mix(vec3(.50,.60,.67)*(.62+.6*lum_),vec3(.79,.83,.875)*(.9+.14*lum_),firn);
+   g.aerial=mix(g.aerial,frozen,g.ice);g.snow=max(g.snow,g.ice);g.plant*=1.-g.ice;
+  }
   float steep=1.-smoothstep(.58,.84,min(n.y,mesh.y+.06));
   g.rock=(1.-g.plant)*(1.-g.snow)*smoothstep(.10,.6,steep+max(0.,g.hollow)*1.3+.25*(big-.7));
   g.rock=max(g.rock,smoothstep(.55,.38,mesh.y)*(1.-g.snow));
@@ -183,10 +214,12 @@ export const classify=hills+hardstandingGLSL+`
   // Height of the grass in metres: high where it is green and nobody mows.
   float open=(1.-smoothstep(.1,.34,g.path))*(1.-smoothstep(.02,.1,g.water))*(1.-smoothstep(.8,.95,g.marks.b));
   float clump=nz(p.xz*.36)*.55+nz(p.xz*1.1+7.)*.45;
-  g.tall=mix(.46,.20,g.high)*(.40+1.05*clump)*mix(1.,.62,g.field.y)*open*smoothstep(.25,.75,g.plant)*(1.-.45*g.wood)*(1.-smoothstep(.3,.8,g.rock))*smoothstep(.12,.9,edge+(big-.7)*.35);
+  g.tall=mix(.46,.20,g.high)*(.40+1.05*clump)*mix(1.,.62,g.field.y)*open*smoothstep(.25,.75,g.plant)*(1.-.45*g.wood)*(1.-.88*smoothstep(.22,.55,g.wood+.16*(clump-.5)))*(1.-smoothstep(.3,.8,g.rock))*smoothstep(.12,.9,edge+(big-.7)*.35);
   // Beside the road it grows, whatever the photo shows under the paint.
   float verge=smoothstep(.15,1.1,edge+(clump-.5)*.8)*(1.-smoothstep(4.,8.,edge))*(1.-smoothstep(2080.,2200.,y))*smoothstep(.55,.7,mesh.y)*open;
-  g.tall=max(g.tall,verge*mix(.36,.17,g.high)*(.35+1.1*clump)*(1.-g.snow));
+  // Under closed crowns only the lit edge of the road stays grassy.
+  float closed=smoothstep(.3,.62,g.wood)*smoothstep(1.2,3.2,edge);
+  g.tall=max(g.tall,verge*mix(.36,.17,g.high)*(.35+1.1*clump)*(1.-g.snow)*(1.-.8*closed));
   return g;
  }
  // What stands here is as green as the photo says; beside the road nobody
@@ -197,7 +230,7 @@ export const classify=hills+hardstandingGLSL+`
   return vec4(mix(k.aerial,lush,road_*.85),road_);
  }`
 export const terrainShader=tone+coverMap+waterLight+bloom+classify+trackGLSL+`
-uniform sampler2D rock,rockN,cliff,cliffN,trail;
+uniform sampler2D rock,rockN,crag,cragT,trail;
 // Layers of soil, one texture unit for all.
 const float LEAFY=0.,NEEDLES=1.,EARTH=2.,GRAVELN=3.,EARTHN=4.,ASPHALT=5.,DRY=7.,GRAVEL=8.,STONY=9.,STRATA=10.,TALUS=11.;
 vec4 soilH(float k,vec2 uv){return texture(soil,vec3(uv,k));}
@@ -218,13 +251,24 @@ vec3 two(sampler2D s,vec2 uv,Lod l){
  if(l.f>.01)c+=textureGrad(s,uv*l.b+l.b*.37,a*l.b,b*l.b).rgb*l.f;
  return c;}
 const vec3 LUM=vec3(.31,.52,.17);
+// The jointed face. Returns its tone, 1 on average, and adds its slope to o.
+float joints(vec2 uv,Lod l,inout vec2 o,float w){
+ vec3 m=two(crag,uv,l),k=two(cragT,uv,l);
+ o+=w*(m.xy*2.-1.)*vec2(1.25,-1.25);
+ return (.30+1.55*k.r)*mix(.30,1.10,smoothstep(.1,.9,m.b));
+}
 // Structure of the stone, 1 on average, from all three sides, and its relief.
+${slabShader}
 float stoneAt(vec3 p,vec3 n,float d,inout vec3 bump){
- vec3 w=pow(abs(n),vec3(5.));w/=dot(w,vec3(1.));Lod l=lodAt(d,15.);
+ vec3 w=pow(abs(n),vec3(5.));w/=dot(w,vec3(1.));Lod l=lodAt(d,15.),far_=lodAt(d,95.);
  vec2 ux=vec2(p.z*.96+p.x*.14,p.y+p.x*.06)/5.1,uz=vec2(p.x*.96+p.z*.14,p.y+p.z*.06)/5.1,uy=p.xz/5.3;
- float ma=dot(textureLod(cliff,vec2(.5),11.).rgb,LUM),mb=dot(textureLod(rock,vec2(.5),11.).rgb,LUM),a=0.;vec3 b=vec3(0.);
- if(w.x>.06){a+=w.x*dot(two(cliff,ux,l),LUM)/ma;vec3 t=two(cliffN,ux,l)*2.-1.;b+=w.x*vec3(0.,t.y,t.x);}
- if(w.z>.06){a+=w.z*dot(two(rock,uz,l),LUM)/mb;vec3 t=two(rockN,uz,l)*2.-1.;b+=w.z*vec3(t.x,t.y,0.);}
+ float mb=dot(textureLod(rock,vec2(.5),11.).rgb,LUM),a=0.;vec3 b=vec3(0.);
+ // Walls break along the joints of the road cuts (tools/crag.py): the same
+ // blocks, a good two dozen metres of them, seen from the side. They keep
+ // their size to a hundred metres: grown fourfold they melt into a smear.
+ const vec2 blocks=vec2(5.1/26.,-5.1/13.);
+ if(w.x>.06){a+=w.x*joints(ux*blocks,far_,b.zy,w.x);}
+ if(w.z>.06){a+=w.z*joints(uz*blocks+.43,far_,b.xy,w.z);}
  if(w.y>.06){a+=w.y*dot(two(rock,uy,l),LUM)/mb;vec3 t=two(rockN,uy,l)*2.-1.;b+=w.y*vec3(t.x,0.,t.y);}
  if(d<60.){
   vec2 q=(w.y>.55?uy:w.x>w.z?ux:uz).yx*4.7+.31;float k=1.-smoothstep(28.,60.,d);
@@ -236,25 +280,35 @@ float stoneAt(vec3 p,vec3 n,float d,inout vec3 bump){
 // A cliff needs a side projection, turf a plan view. Blend by the smooth
 // mesh normal, not the much noisier one fetched from the slope map.
 vec4 outcrop(vec3 p,vec3 weight,float layer){
- vec3 x=texture(soil,vec3(p.zy+vec2(.13,.21),layer),-.48).rgb*2.-1.;
- vec3 y=texture(soil,vec3(p.xz,layer),-.48).rgb*2.-1.;
- vec3 z=texture(soil,vec3(p.xy+vec2(.65,.44),layer),-.48).rgb*2.-1.;
+ // The fifth-power blend is usually dominated by one or two faces. Drop
+ // what hardly shows, without a step, and save its samples.
+ weight=max(weight-.08,0.);weight/=dot(weight,vec3(1.));
+ // Preserve the original -0.48 mip bias in gradients before branching.
+ vec3 dx=dFdx(p)*exp2(-.48),dy=dFdy(p)*exp2(-.48);
+ vec3 x=vec3(0.),y=vec3(0.),z=vec3(0.);
+ if(weight.x>0.)x=textureGrad(soil,vec3(p.zy+vec2(.13,.21),layer),dx.zy,dy.zy).rgb*2.-1.;
+ if(weight.y>0.)y=textureGrad(soil,vec3(p.xz,layer),dx.xz,dy.xz).rgb*2.-1.;
+ if(weight.z>0.)z=textureGrad(soil,vec3(p.xy+vec2(.65,.44),layer),dx.xy,dy.xy).rgb*2.-1.;
  return vec4(0.,x.y,x.x,x.z)*weight.x+vec4(y.x,0.,y.y,y.z)*weight.y+vec4(z.x,z.y,0.,z.z)*weight.z;
 }
 void main(){
- vec3 n=normalize(vN),flat_=n;float d=distance(cameraPosition,vP),y=vP.y;vec2 g=vP.xz;
+ vec3 n=normalize(vN),flat_=n;float away=distance(cameraPosition,vP),d=distance((cameraPosition+lodShift),vP),y=vP.y;vec2 g=vP.xz;
  Land k=survey(vP,n,vC.y*18.2143-1.143,d);
  // Drifts without a gap, drawn by tools/summit.py.
  vec4 marks=k.marks;vec3 photo=k.aerial,bump=n;float edge=k.edge,upper=k.high,light=1.;
  float close=1.-smoothstep(30.,160.,d),clump=nz(g*1.7),patchy=nz(g*.31)*.55+nz(g*.093)*.45;
  // Tufts stand up: seen along the slope they hide the gaps behind them.
  // Paint cannot do that and would be drawn out into streaks, so it fades.
- float facing=smoothstep(.04,.46,dot(flat_,(cameraPosition-vP)/d)),face_=mix(.16,1.,facing);
+ float facing=smoothstep(.04,.46,dot(flat_,(cameraPosition-vP)/away)),face_=mix(.16,1.,facing);
  Lod gl=lodAt(d,9.);
  // The colour is the photo's. Structure finer than its points comes from
  // scans of the same kind of ground, which leave the colour as it is.
  float grass=k.plant*(1.-k.rock);
  if(facing<.95&&d>25.&&grass>.05&&d<580.)photo=mix(photo,orthoToneLod(g,k.raw_,3.2).rgb,(1.-facing)*.8*grass*smoothstep(25.,90.,d)*(1.-smoothstep(220.,580.,d)));
+ // Photographed from above, a steep slope has few points to each metre of
+ // height, drawn out downhill. Keep their tone; the clumps are our own.
+ float slope_=smoothstep(.90,.70,flat_.y)*max(grass,k.plant*.8)*smoothstep(45.,110.,d)*(1.-smoothstep(1100.,2100.,d));
+ if(slope_>.02)photo=mix(photo,orthoToneLod(g,k.raw_,3.).rgb,slope_*.85);
  k.aerial=photo;vec4 own=swardTone(k,g,y);float road_=own.a;photo=own.rgb;grass=max(grass,road_*smoothstep(.55,.72,flat_.y));
  vec3 base=photo,detail=vec3(1.);
  if(d<710.&&grass>.005){
@@ -274,9 +328,19 @@ void main(){
    bump=normalize(abs(det)*bump-grass*far_*.55*sign(det)*(dFdx(hump)*r1+dFdy(hump)*r2)+bump*1e-9);
   }
   // The dark between the blades.
-  float seenFromAbove=smoothstep(.24,.76,dot(flat_,(cameraPosition-vP)/d));
+  float seenFromAbove=smoothstep(.24,.76,dot(flat_,(cameraPosition-vP)/away));
   float cover=mix(.25,.52,smoothstep(.6,.9,flat_.y))*(1.-.54*seenFromAbove);
   detail*=1.-grass*cover*smoothstep(.03,.14,k.tall)*(1.-smoothstep(16.,95.,d));
+ }
+ if(slope_>.02){
+  vec2 lie=sideOf(vP,flat_);
+  float c0=nz(lie*.115+3.),c1=nz(lie*.37+9.),c2=nz(lie*1.13+17.)-.5,seen_=1.-smoothstep(260.,620.,d);
+  float shrubs=smoothstep(.50,.62,c0*.52+c1*.48+.16*c2*seen_);
+  detail*=1.+slope_*clamp((c1-.5)*.85+c2*1.05*seen_,-.4,.45)*face_;
+  // Alder and alpenrose stand in patches, darker than the grass and with a
+  // lit upper rim.
+  base*=mix(vec3(1.),vec3(.62,.70,.66),slope_*shrubs*.85);
+  bump=normalize(bump+slope_*(.55*(c1-.5)+.7*c2*seen_)*vec3(flat_.x,-.4,flat_.z));
  }
  if(k.wood>.05&&d<420.){
   vec3 f=soil2(NEEDLES,g/2.2,gl)*vec3(.98,1.,.86);
@@ -286,7 +350,9 @@ void main(){
     vec3 litter=textureGrad(soil,vec3(q,12.),dFdx(p)*.48,dFdy(p)*.48).rgb;
     f=mix(f,litter*vec3(.76,.81,.65),(.29+.46*patchy)*(1.-smoothstep(20.,48.,d)));
   }
-  base=mix(base,mix(f,vec3(.17,.215,.10)*(.6+.8*clump),smoothstep(.42,.62,clump*.5+patchy*.6)),smoothstep(.08,.6,k.wood)*.8*(1.-k.rock)*(1.-smoothstep(120.,420.,d)));
+  // Closed crowns drop a brown mat of needles; moss takes it in patches.
+  f*=mix(vec3(1.),vec3(1.13,1.0,.85),smoothstep(.2,.55,k.wood));
+  base=mix(base,mix(f,vec3(.17,.215,.10)*(.6+.8*clump),smoothstep(.47,.68,clump*.5+patchy*.6)),smoothstep(.08,.6,k.wood)*.8*(1.-k.rock)*(1.-smoothstep(120.,420.,d)));
  }
  if(k.loose>.03&&d<260.){
   vec3 st=soil2(STONY,g/2.2,gl),rn=soil2(EARTHN,g/2.6,gl)*2.-1.;float w=k.loose*(1.-road_)*(1.-smoothstep(110.,260.,d));
@@ -327,10 +393,20 @@ void main(){
    base=mix(base,dirt*tint,bank*.83);
    detail=mix(detail,vec3(clamp((.36+1.14*tufts)*(.32+.68*grit),.35,1.58)),bank*.84);
  }
+ // Where the water of a whole slope gathers it stains the rock and washes
+ // the scree clean.
+ float gully=smoothstep(.16,.55,k.ground.a)*(1.-k.snow)*(1.-road_)*smoothstep(30.,120.,d);
+ if(gully>.01){
+  float steep_=smoothstep(.62,.9,1.-flat_.y+.55);
+  base=mix(base,mix(vec3(dot(base,LUM))*vec3(1.16,1.14,1.08),base*vec3(.66,.69,.72),smoothstep(.12,.45,1.-flat_.y)),gully*(1.-k.wood)*.7);
+ }
+ // Below melting snow the ground stays dark and wet.
+ float damp_=smoothstep(.30,.62,k.lies.r)*(1.-smoothstep(.05,.4,k.snow))*smoothstep(2250.,2420.,y);
+ base*=1.-.22*damp_*(.6+.8*nz(g*.21));
  float rockFace=1.-smoothstep(.48,.75,flat_.y);
  float stone=max(rockFace*(1.-k.snow),smoothstep(.25,.6,k.rock+(clump-.5)*.2));
- if(stone>.004&&d<570.){
-  float nearRock=stone*(1.-smoothstep(230.,570.,d));
+ if(stone>.004&&d<1500.){
+  float nearRock=stone*(1.-smoothstep(520.,1500.,d))*mix(1.,.8,smoothstep(230.,520.,d));
   vec3 sb;light=stoneAt(vP,n,d,sb);
   // On a wall the photo from above is a smear: keep its tone, not its lines.
   float wall=smoothstep(.62,.42,flat_.y);
@@ -345,11 +421,14 @@ void main(){
  // onto the actual hillside, so the sun can rake across a vertical face.
  float ridge=smoothstep(43.,187.,d)*(1.-k.wood*.65);
  if(ridge>.01){
-  vec3 plane=pow(abs(flat_),vec3(5.));plane/=dot(plane,vec3(1.));
-  vec3 rockPos=vec3(vP.x+.092*y,y-.154*vP.x+.091*vP.z,vP.z+.13*y);
+  // A frame that lies in the layers: its second axis is their normal.
+  vec3 across_=normalize(cross(bedding,abs(bedding.y)>.9?vec3(0.,0.,1.):vec3(0.,1.,0.)));
+  mat3 bed_=mat3(across_,bedding,cross(across_,bedding));
+  vec3 plane=flat_*bed_;plane*=plane;plane*=plane;plane/=dot(plane,vec3(1.));
+  vec3 rockPos=vP*bed_;
   vec4 beds=outcrop(rockPos/514.,plane,STRATA);
-  vec4 chips=outcrop((vP+vec3(.09*vP.z,.13*vP.x,-.12*y))/217.,plane,TALUS);
-  vec3 facets=beds.xyz+.78*chips.xyz;
+  vec4 chips=outcrop((vP+vec3(.09*vP.z,.13*vP.x,-.12*y))*bed_/217.,plane,TALUS);
+  vec3 facets=bed_*(beds.xyz+.78*chips.xyz);
   float recess=beds.w+.67*chips.w;
   float exposed=max(max(stone,1.-smoothstep(.48,.83,n.y)),upper*(1.-grass)*.78);
   float ledge=smoothstep(.42,.82,exposed+.16*recess);
@@ -359,18 +438,26 @@ void main(){
   float seams=smoothstep(280.,930.,d)*exposed*(1.-drift);
   if(seams>.02){
    vec4 stonework=outcrop(rockPos/89.+vec3(.17,.61,.09),plane,STRATA);
-   facets+=.37*seams*stonework.xyz;
+   // Narrow erosion chutes fan out under the rock bands. Rock
+   // crests stay pale while the underside carries blue skylight.
+   float chute=nz(vP.xz*.011+y*.0017+chips.w*.09);
+   float runoff=smoothstep(.47,.80,chute-.24*beds.w);
+   base*=1.-seams*runoff*vec3(.23,.18,.12);
+   facets+=.57*seams*(bed_*stonework.xyz);
    recess+=.48*seams*stonework.w;
-   base*=1.-.16*seams*smoothstep(.19,.62,-recess);
+   // Water darkens joints below the lip. Iron stains stay on the
+   // exposed faces, following the dip of the surveyed rock.
+   float joint=smoothstep(.13,.60,-recess);
+   float rust=smoothstep(.14,.55,beds.w-.5*chips.w)*(1.-joint);
+   base*=1.+seams*(vec3(.095,.023,-.073)*rust-vec3(.33,.25,.18)*joint);
   }
   // The lee side of a slab is cooler and retains small ribbons of snow.
   // Read the same bed on its sunward side to shadow tightly packed ledges.
   if(seams>.04){
-   vec3 driftDir=vec3(sun.x+.092*sun.y,sun.y-.154*sun.x+.091*sun.z,sun.z+.13*sun.y);
-   float lip=outcrop((rockPos+driftDir*6.)/514.,plane,STRATA).w-beds.w;
+   float lip=outcrop((rockPos+sun*bed_*6.)/514.,plane,STRATA).w-beds.w;
    float shadeLip=smoothstep(.08,.51,lip)*seams;
-   base*=mix(vec3(1.),vec3(.72,.79,.87),shadeLip);
-   drift=max(drift,smoothstep(2410.,2820.,y)*smoothstep(.42,.71,n.y)
+   base*=mix(vec3(1.),vec3(.57,.69,.83),shadeLip);
+   drift=max(drift,smoothstep(2580.,2900.,y)*smoothstep(.54,.74,n.y)
           *smoothstep(.31,.62,lip-.38*recess)*(.48+.52*k.snow));
   }
   float weight=ridge*mix(.39,.89,exposed)*(1.-.84*drift);
@@ -389,9 +476,55 @@ void main(){
   k.snow=mix(k.snow,drift,smoothstep(195.,540.,d));
  }
  base*=clamp(detail,.25,2.1);
- float bedrock=stone*(1.-k.snow)*(1.-smoothstep(.55,.88,n.y));
+ float lime=k.ground.r,granite=k.ground.g;
+ float bare_=stone*(1.-k.snow);
+ if(bare_>.01){
+  // Limestone is pale and warm, granite pale and even, gneiss dark and brown.
+  base*=mix(vec3(1.),mix(mix(vec3(.95,.93,.915),vec3(1.075,1.05,.99),lime),vec3(1.05,1.028,1.025),granite),bare_);
+  float wall_=smoothstep(.72,.42,flat_.y);
+  // Water runs down limestone walls and leaves dark stripes.
+  if(lime*wall_>.02){
+   vec2 along=vec2(dot(g,vec2(.83,-.557)),y);
+   float ink=smoothstep(.52,.78,nz(vec2(along.x*.19,along.y*.008))*.62+nz(vec2(along.x*.61,along.y*.021))*.38);
+   base*=1.-lime*wall_*ink*vec3(.36,.34,.30)*(1.-smoothstep(1400.,4200.,d)*.6);
+  }
+  // The bands of the gneiss: darker schist, paler veins, rust.
+  float banded=(1.-lime)*(1.-granite);
+  if(banded>.02){
+   float band=nz(vec2(dot(vP,bedding)*.047,dot(g,vec2(.94,-.34))*.0094))-.5;
+   float vein=nz(vec2(dot(vP,bedding)*.19,dot(g,vec2(.94,-.34))*.031+7.))-.5;
+   float fade=1.-smoothstep(900.,4600.,d);
+   base*=1.+bare_*banded*(band*.26+vein*.10*(1.-smoothstep(140.,620.,d)))*(.45+.55*fade)*mix(vec3(1.),vec3(1.12,.99,.86),smoothstep(.02,.3,band));
+  }
+ }
+ bedding=normalize(mix(mix(vec3(.33,.26,.908),vec3(-.62,.55,-.56),step(.5,granite)),vec3(-.10,.985,.14),step(.5,lime)));
+ float open_=1.;
+ float bedrock=bare_*(1.-smoothstep(.55,.88,n.y));
  if(bedrock>.03){
-  foliation(vP,d,bedrock,base,bump);
+  foliation(vP,d,bedrock*.4,base,bump);
+  // The same upright slabs as in the road cuts. Their size doubles with the
+  // distance, so a far cliff breaks into buttresses, a near one into blocks.
+  float cliff=min(1.,bedrock*1.25)*(1.-smoothstep(2200.,5200.,d));
+  if(cliff>.03){
+   float octave=log2(max(d,34.)/34.),whole=floor(octave),part=octave-whole;
+   vec3 along_=normalize(cross(bedding,abs(bedding.y)>.9?vec3(1.,0.,0.):vec3(0.,1.,0.)));
+   mat3 beds=mat3(along_,cross(along_,bedding),bedding);
+   vec3 T_=normalize(cross(vec3(0.,1.,0.),n)+vec3(1e-4)),B_=cross(n,T_),beam=sun-n*dot(sun,n),id,over;
+   float pixel_=d*.0011,rim,rise,clean,slope=max(.12,dot(sun,n));
+   for(int i=0;i<2;i++){
+    float w=i==0?1.-smoothstep(.66,1.,part):smoothstep(.66,1.,part);if(w<.01)continue;
+    float z=exp2(whole+float(i));w*=cliff;
+    slabs(vP+(vec3(nz(g*.61/z),nz(vP.zy*.53/z),nz(g*.9/z+5.))-.5)*.3*z,beds,vec3(1.5,2.4,.88)*z,n,id,over,rim,rise,clean);
+    float wide=.022*z*(.4+1.2*id.y),strong=mix(.12,1.,smoothstep(.5,.95,clean))*(rise>0.?1.:.35);
+    float joint=strong*(1.-smoothstep(wide*.3,wide+pixel_,rim))*min(1.,(wide+.3*pixel_)/(wide*.65+.5*pixel_));
+    float dark_=step(0.,rise)*smoothstep(-.012*z-pixel_,.012*z+pixel_,rise*.30*z*dot(beam,over)/slope-rim);
+    float worn=strong*(1.-smoothstep(0.,.06*z+pixel_,rim));
+    vec3 tilt=(id-.5)*.70;
+    bump=normalize(bump+w*(T_*tilt.y+B_*tilt.z+over*worn*(rise<0.?.9:-.3)));
+    open_*=1.-.82*w*dark_;
+    base*=1.+w*(.24*(id.z-.5)-.6*joint+(rise<0.?.18:-.18)*worn);
+   }
+  }
   // Side-projected scree collects in the hollows below steep slabs.
   if(d<155.){
    vec2 slopeUV=sideOf(vP,flat_);
@@ -417,14 +550,44 @@ void main(){
   vec4 tr=texture2D(trail,fract(g/256.));
   if(abs(tr.g-noise(floor(g/256.)))<.02){float w=smoothstep(.15,.8,tr.r)*smoothstep(.05,.15,k.tall)*(1.-smoothstep(60.,220.,d));base=mix(base,mix(vec3(.25,.3,.14),earthC*vec3(.62,.52,.38),.3+.3*clump),w*.8);}
  }
- float snow=k.snow;
+ float snow=k.snow,iceGlow=0.;
  vec3 grains=vec3(.5);
  if(snow>.003){
   float ragged=nz(g*.61)*.6+nz(g*1.84)*.4;snow=smoothstep(.25,.7,snow+(ragged-.5)*.5*close);
   float w1=nz(g*vec2(.164,.521)+.034*y);grains=soilAt(EARTHN,g/2.95).rgb;
   vec2 rip=(grains.xy*2.-1.)*.10*close+vec2(.03,.14)*(w1-.5);
   bump=normalize(mix(bump,n+vec3(rip.x,0.,rip.y),snow));
-  base=mix(base,photo*(.95+.08*w1)*mix(vec3(1.),vec3(1.02,.99,.95),.6),snow);
+  vec3 firn=vec3(1.018,1.,.98);
+  // Old snow darkens with dust along its melting edge.
+  firn*=1.-.16*(1.-smoothstep(.35,.95,snow))*(1.-k.ice);
+  // A glacier breaks where its bed is steep: rows of open cracks across the
+  // flow, which is along the contour. Their walls let the light in blue.
+  if(k.ice>.01){
+   float steep_=length(flat_.xz);
+   // They come in fields: thick in icefalls, few and far on a gentle tongue.
+   float field=smoothstep(.44,.66,nz(g*.0058+3.)+.55*steep_-.18)*smoothstep(.06,.18,steep_)*smoothstep(.08,.3,k.ground.b+.1);
+   if(field>.01){
+    // Across a gentle tongue the rows stand further apart for each metre down.
+    float wide_=step(.34,steep_);
+    float phase=(y+mix(9.,23.,wide_)*nz(g*.017)+mix(2.4,6.,wide_)*nz(g*.061+4.))/mix(5.,12.,wide_),row=floor(phase);
+    float soft=max(.02,fwidth(phase));
+    // Each row is broken into lenses of its own length, thickest amidships.
+    float lens=smoothstep(.47,.74,nz(g*.043+vec2(row*.37,row*.61))*.7+.3*nz(g*.13+row*.29));
+    float off=abs(fract(phase)-.5),open_=lens,half_=.03+.13*lens;
+    float gap=(1.-smoothstep(half_-soft,half_+soft,off))*open_;
+    gap=mix(gap,.12*open_,smoothstep(.22,.6,soft))*field*k.ice;
+    float lip=(smoothstep(half_,half_+.06,off)-smoothstep(half_+.06,half_+.17,off))*open_*field*k.ice*(1.-smoothstep(.2,.5,soft));
+    firn=mix(firn,vec3(.34,.62,.80),gap);
+    firn*=1.+.10*lip;
+    vec2 down_=flat_.xz/max(.05,length(flat_.xz));
+    bump=normalize(bump+vec3(down_.x,0.,down_.y)*(fract(phase)<.5?-1.:1.)*gap*1.2);
+    iceGlow=gap;
+   }
+   // Lower down the ice itself is glassy and blue between the grit.
+   float low=1.-smoothstep(2620.,2880.,y);
+   firn*=mix(vec3(1.),vec3(.86,.99,1.09),k.ice*low*smoothstep(.45,.75,nz(g*.041+9.)));
+  }
+  base=mix(base,photo*(.95+.08*w1)*firn,snow);
  }
  float access=smoothstep(.15,.55,marks.r+(earthC.g-.44)*.14)*smoothstep(.774,.984,n.y),forecourt=0.;
  if(d<840.&&k.path>.01){
@@ -514,6 +677,7 @@ void main(){
  float direct=sunlight(vP,n,d,field.g);
  direct*=1.-max(k.wood*.6*(1.-close*.35),k.shade*.87*smoothstep(65.,203.,d))*(1.-forecourt);
  direct*=1.-smoothstep(.17,.8,marks.b)*smoothstep(27.,67.,d);
+ direct*=open_;
  direct=dapple(vP,direct);
  float ao=(1.-.2*k.wood)*(1.-marks.b*.3)*clamp(1.+k.hollow*1.1,.45,1.12);
  ao*=mix(1.,.72,smoothstep(.1,.4,k.tall)*(1.-smoothstep(20.,60.,d)));
@@ -533,14 +697,17 @@ void main(){
  float nl=max(0.,dot(sun,bump));
  // Exposed rock is cool even when the low sun is warm. Crevices
  // receive less sky than the neighbouring outward faces.
- base*=mix(vec3(1.),vec3(.93,.975,1.04),stone);
+ base*=mix(vec3(1.),vec3(.985,.995,1.),stone);
  ao*=clamp(1.+k.hollow*.83,.68,1.05);
  vec3 sunny=mix(sunTone(),snowSun(),snow*(1.-access)),sky=skyTone(bump.y);
  vec3 c=base*sumLight(sky*sqrt(ao)*field.b,sunny*sqrt(nl)*direct);
  // Sun through grass on a slope that faces it, when the eye looks that way.
- vec3 eye=(cameraPosition-vP)/d;
+ vec3 eye=(cameraPosition-vP)/away;
  float into=pow(max(0.,-dot(eye,sun)),3.);
  c+=base*vec3(1.15,1.1,.6)*sunny*direct*into*.30*grass*(1.-snow)*smoothstep(.03,.15,k.tall);
+ // Light that went into the ice comes out again, blue, most of all against
+ // the sun.
+ if(iceGlow>0.)c+=vec3(.014,.085,.135)*iceGlow*sunny*(.45+1.3*into)*field.g;
  if(snow>.003){
   float glint=max(0.,dot(bump,normalize(sun+eye))),facet=smoothstep(.71,.88,grains.r);
   c+=snow*direct*sunny*(.1*pow(glint,18.)+.31*facet*pow(glint,6.))/(1.+.041*d);
@@ -553,5 +720,11 @@ void main(){
   c=mix(c,bed,smoothstep(.016,.413,marks.g)*.883*shown);
   if(brook<.994)c=mix(c,water(vP,n,direct,1.-marks.g,0.),mask*shown*(1.-brook));
  }
- gl_FragColor=vec4(fogged(c,vP,d),1.);
+ float veil_=smoothstep(.34,.66,k.lies.a)*smoothstep(260.,520.,d)*(1.-snow);
+ if(veil_>.01){
+  float strand=nz(vec2(dot(g,vec2(.6,.8))*.55,y*.047+t*.95))*.6+nz(vec2(dot(g,vec2(-.8,.6))*.9,y*.11+t*1.7))*.4;
+  float white=veil_*smoothstep(.44,.72,strand+.16*veil_);
+  c=mix(c,vec3(.83,.87,.9)*sumLight(sky*.9,sunny*direct*.8),white*.9);
+ }
+ gl_FragColor=vec4(fogged(c,vP,away),1.);
 }`

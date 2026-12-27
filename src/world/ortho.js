@@ -1,3 +1,4 @@
+import {routeWindow,nextTiles} from './lookahead.js'
 import * as T from 'three'
 import packs from './survey-index.json' with {type:'json'}
 import {binary} from '../assets.js'
@@ -50,6 +51,7 @@ export const orthoMap=`
 export class Ortho{
  constructor(stage){
   this.stage=stage;this.tiles=new Map();this.busy=new Map();this.has=new Int32Array(80).fill(-1);this.sources=new Map();this.requests=new Map();this.retry=new Map()
+  this.warm=new Map();this.predicted=[];this.hits=0
   packs.forEach((list,i)=>{for(const key of list)this.sources.set(key,i+1)})
   const {renderer:r}=stage,gl=r.getContext()
   const t=this.texture=new T.DataArrayTexture(null,SIZE,SIZE,5)
@@ -81,14 +83,39 @@ export class Ortho{
   this.requests.set(id,pending)
  }
  prefetch(s,dir,speed=0){
-  if(this.dir===dir&&Math.abs(s-this.station)<120)return
-  this.station=s;this.dir=dir
-  const road=this.stage.road
-  // Include the next corners along the route even on tight switchbacks.
-  const horizon=Math.min(3000,Math.max(1250,Math.abs(speed)*(24+(this.transfer||0)*2)))
-  for(let d=0;d<=horizon;d+=125){
-   const p=road.at(s+dir*d)
-   this.request(this.sources.get((Math.floor(p.x/256)+64)*256+Math.floor(p.z/256)+64))
+  const heading=dir*(speed<0?-1:1),rate=Math.abs(speed)
+  if(this.dir===heading&&Math.abs(s-this.station)<48&&Math.abs(rate-this.rate)<8)return
+  this.station=s;this.dir=heading;this.rate=rate
+  const points=routeWindow(this.stage.road,s,dir,speed,this.transfer)
+  for(const p of points)this.request(this.sources.get((Math.floor(p.x/256)+64)*256+Math.floor(p.z/256)+64))
+  this.predicted=rate>4?nextTiles(points,speed):[]
+  for(const key of this.predicted)this.request(this.sources.get(key))
+ }
+ decode(key,blob,cache){
+  const job={image:null}
+  cache.set(key,job)
+  job.wait=createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'}).then(image=>{
+   if(this.busy.get(key)===job||this.warm.get(key)===job)job.image=image
+   else image.close()
+  },()=>{
+   if(this.warm.get(key)===job){
+    this.warm.delete(key)
+    this.predicted=this.predicted.filter(k=>k!==key)
+   }
+   if(this.busy.get(key)===job){this.busy.delete(key);this.tiles.delete(key)}
+  })
+ }
+ warmNext(){
+  for(const [key,job] of this.warm)if(!this.predicted.includes(key)){
+   job.image?.close();this.warm.delete(key)
+  }
+  if(this.stage.pageBatch||this.busy.size||this.stage.fit?.bad)return
+  for(const key of this.predicted){
+   const id=key%1048576,slot=(key>>>20)*16+(id&3)*4+((id>>>8)&3)
+   const blob=this.tiles.get(key)
+   if(this.has[slot]===id||!blob||this.warm.has(key))continue
+   this.decode(key,blob,this.warm)
+   break
   }
  }
  put(l,i,j,image){
@@ -107,7 +134,7 @@ export class Ortho{
  /** Which square belongs in every slot now. What is missing is decoded off
   * the main thread and put in place, a few pictures per frame. */
  update(all=false){
-  const {x,z}=this.stage.camera.position,want=[]
+  const {x,z}=this.stage.eye,want=[]
   for(let l=0;l<LEVELS.length;l++){
    const {kind,span}=LEVELS[l],i0=Math.round(x/span)-2,j0=Math.round(z/span)-2
    for(let i=i0;i<i0+SLOTS;i++)for(let j=j0;j<j0+SLOTS;j++){
@@ -121,15 +148,21 @@ export class Ortho{
   }
   want.sort((a,b)=>a[0]-b[0]);// One mip rebuild covers the whole array. After a jump, group
   // several completed pages into that same rebuild.
-  let room=all?1e9:want.length>12?4:2
+  let room=all?1e9:this.stage.pageBatch?0:want.length>12?4:2
   for(const [,l,i,j,k,id,key,blob] of want){
+   if(this.warm.has(key)){
+    const job=this.warm.get(key)
+    if(job.image)this.hits++
+    this.busy.set(key,job);this.warm.delete(key)
+   }
    const got=this.busy.get(key)
-   if(!got){if(this.busy.size<(all?1e9:6)){const e={image:null};this.busy.set(key,e);e.wait=createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'}).then(m=>{e.image=m},()=>{this.tiles.delete(key);this.busy.delete(key)})}}
+   if(!got){if(all||this.busy.size<6)this.decode(key,blob,this.busy)}
    else if(got.image&&room-->0){this.put(l,i,j,got.image);got.image.close();this.busy.delete(key);this.mark(l,k,id)}
   }
   // Decoded too late to be of use.
-  if(this.busy.size>5)for(const [key,e] of this.busy)if(e.image&&!want.some(w=>w[6]===key)){e.image.close();this.busy.delete(key)}
-  if(this.stale){this.stale=false;const {gl}=this;gl.generateMipmap(gl.TEXTURE_2D_ARRAY)}
+  for(const [key,e] of this.busy)if(e.image&&!want.some(w=>w[6]===key)){e.image.close();this.busy.delete(key)}
+  if(this.stale){this.stage.pageBatch=true;this.stale=false;const {gl}=this;gl.generateMipmap(gl.TEXTURE_2D_ARRAY)}
+  if(!all&&!want.length)this.warmNext()
   this.missing=want.length;return want.length
  }
  /** Everything for this place, before anybody looks. */
