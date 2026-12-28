@@ -44,8 +44,8 @@ class Space {
    const size=2**Math.ceil(Math.log2(sr*.62))
    this.line=new Float32Array(size);this.mask=size-1;this.head=0
    this.last=0;this.l=0;this.r=0;this.wallL=1;this.wallR=1
-   this.t=0;this.travel=0;this.early=new Float64Array(11)
-   this.inc=new Float64Array(11)
+   this.t=0;this.travel=0;this.early=new Float64Array(12)
+   this.inc=new Float64Array(12)
    this.k=Math.min(1.36,48000/sr)
    this.decay=0;this.hang=0
    this.hall=[22.31,26.83,33.77,39.46,43.23,51.57,57.78,68.21].map((t,i)=>new Pipe(sr,t,.44+.13*Math.sin(i*3.79)))
@@ -61,7 +61,7 @@ class Space {
    if(!this.ready)this.early[i]=value
    const slope=(value-this.early[i])/n
    // Limit the radial velocity at hard scenery transitions and resets.
-   const rate=i===6||i===7?.087:i>5?.0047:.049
+   const rate=i===11?.23:i===6||i===7?.087:i>5?.0047:.049
    this.inc[i]=clip(slope,-rate,rate)
  }
  set(s,n){
@@ -73,7 +73,7 @@ class Space {
    const left=Math.max(.82,d+lat),right=Math.max(.82,d-lat)
    const rear=3.12-s.inside*1.72+s.hood*.73
    const dl=2.916*(Math.sqrt(4*left*left+rear*rear)-rear),dr=2.916*(Math.sqrt(4*right*right+rear*rear)-rear)
-   const echo=.62+.52*s.tunnel
+   const echo=.62+.52*s.tunnel+.22*s.portal
    // Car-to-wall-to-ear path minus the direct car-to-ear path. The smaller
    // perturbations represent the irregular walls at different heights.
    this.path(0,dl+.3*Math.sin(t*.118)+.22*Math.sin(time*1.02)+.26*s.tunnel*Math.cos(t*.18),n)
@@ -87,9 +87,12 @@ class Space {
    this.path(7,clip(5.83*s.returnR,44,466),n)
    this.path(8,322.2+Math.cos(t*.0041)*11.8+.91*Math.sin(time*.8),n)
    this.path(9,1.19,n);this.path(10,2.428,n)
+   // As the mouth of a tunnel approaches its first echo closes on
+   // the direct sound. The hall takes over just inside the entrance.
+   this.path(11,14+5.83*22*(1-s.portal),n)
    this.ready=true
    this.hang=Math.max(s.tunnel,this.hang*Math.exp(-dt*1.94))
-   this.decay=.672+.249*this.hang-.261*s.trees*(1-this.hang)
+   this.decay=.68+.245*this.hang-.28*s.trees*(1-this.hang)
    this.wallL=clip(echo*(4.68/(left+1.79)),.47,1.32)
    this.wallR=clip(echo*(4.68/(right+1.79)),.47,1.32)
  }
@@ -101,24 +104,25 @@ class Space {
  }
  run(dry,s){
    const tun=s.tunnel,wood=s.trees,stone=s.stone,inside=s.inside
-   this.last+=(dry-this.last)*(.47+.25*tun-.21*s.bank)*this.k
+   this.last+=(dry-this.last)*(.47+.25*tun-.21*s.bank-.17*wood*(1-tun))*this.k
    this.line[this.head]=this.last
    const l1=this.tap(0),r1=this.tap(1),l2=this.tap(2),r2=this.tap(3)
    const l3=this.tap(4),r3=this.tap(5),farL=this.tap(6),farR=this.tap(7),remote=this.tap(8)
    const glassL=this.tap(9),glassR=this.tap(10)
+   const mouth=this.tap(11)*s.portal*(1-tun)*.23
    this.head=(this.head+1)&this.mask
-   const open=(1-tun)*(1-wood*.91)*(1-.68*s.bank)*(1+.22*s.flow)*(1-.7*s.houses)
+   const open=(1-.71*s.external)*(1-tun)*(1-wood*.91)*(1-.68*s.bank)*(1+.22*s.flow)*(1-.7*s.houses)
    const close=stone*(1-tun)*(1-.69*s.bank)
    const town=s.houses*(1-tun)
-   const earlyL=tun*(l1*.31*this.wallL+r2*.2+l2*.23-l3*.16)+
+   const earlyL=mouth+tun*(l1*.31*this.wallL+r2*.2+l2*.23-l3*.16)+
      town*(.35*l3+.16*r2)+close*(.53*l1+.14*l3+.082*r2)*s.left*this.wallL+open*(.105*r3+(.07+.28/(1+s.returnL*.068))*farL+.077*remote)
-   const earlyR=tun*(r1*.33*this.wallR+l2*.24+r2*.17-r3*.148)+
+   const earlyR=.78*mouth+tun*(r1*.33*this.wallR+l2*.24+r2*.17-r3*.148)+
      town*(.39*r3+.12*l2)+close*(.51*r1+.17*r3+.079*l2)*s.right*this.wallR+open*(.118*l3+(.07+.28/(1+s.returnR*.068))*farR+.049*farL)
    const dl=this.diffL.read(),dr=this.diffR.read()
    this.diffL.put(earlyL+.29*dl);this.diffR.put(earlyR+.27*dr)
    const rock=this.rock.run(dry)*.62+this.air.run(dry)*.45
    const cavity=.67*this.low.run(dry)+.83*this.deep.run(dry)
-   const send=(.104*open+.118*close+.021*wood+.085*town)*dry+tun*.41*dry
+   const send=(.092*open+.138*close+.021*wood+.085*town)*dry+tun*.43*dry+mouth*.58
    const g=this.decay,lines=this.hall
    const a=lines[0].read(),b=lines[1].read(),c=lines[2].read(),d=lines[3].read()
    const e=lines[4].read(),f=lines[5].read(),h=lines[6].read(),j=lines[7].read()
@@ -134,17 +138,18 @@ class Space {
    lines[7].put(send*-.67+(j-p)*g+earlyR*.089)
    const bloomR=tun*.058*dry
    const lens=.057+.07*inside+.04*s.hood
-   this.l=earlyL*(1-.38*tun)+dl*.34*tun+.519*(a-c+.67*e-.31*h+.53*b)+bloomR+lens*(glassL+.29*glassR)
-   this.r=earlyR*(1-.41*tun)+dr*.37*tun+.519*(b+d-.51*f+.74*j-.49*e)+bloomR+lens*(glassR-.24*glassL)
+   this.l=earlyL*(1-.38*tun)+dl*(.34*tun+.25*close+.13*open)+.519*(a-c+.67*e-.31*h+.53*b)+bloomR+lens*(glassL+.29*glassR)
+   this.r=earlyR*(1-.41*tun)+dr*(.37*tun+.23*close+.14*open)+.519*(b+d-.51*f+.74*j-.49*e)+bloomR+lens*(glassR-.24*glassL)
  }
 }
 
 
 export const idleState=()=>({
  herd:0,herdPan:0,waterPan:0,falls:0,kerb:0,hitPan:0,frontScrub:0,rearScrub:0,tyrePan:0,returnL:80,returnR:80,
+ wheelFL:0,wheelFR:0,wheelRL:0,wheelRR:0,
  rpm:950,rpmRate:0,gas:0,throttle:0,speed:0,brake:0,slip:0,rough:0,snow:0,
  flying:0,grass:0,boostAir:0,impact:0,scrape:0,shift:0,gear:1,limiter:0,inside:0,hood:0,
- tunnel:0,stone:0,trees:0,left:1,right:1,lateral:0,wide:3.88,water:0,mute:0,houses:0,bank:0,meadow:0,grade:0,jolt:0,grip:0,edge:0,flow:0,front:0,external:0
+ portal:0,tunnel:0,stone:0,trees:0,left:1,right:1,lateral:0,wide:3.88,water:0,mute:0,houses:0,bank:0,meadow:0,grade:0,jolt:0,grip:0,edge:0,flow:0,front:0,external:0
 })
 
 // The flat six fires three times per revolution. The two collectors, mounts
@@ -265,13 +270,14 @@ export class FlatSix {
    this.starter=filter(938,2);this.arch=filter(1460,2.4);this.joint=filter(73,1.42)
    this.events.ignition=this.events.starterPhase=this.events.catch=this.events.flash=this.events.rebound=this.events.fall=this.events.ping=this.events.bump=0
    this.rail=filter(718,48);this.shell=filter(184,8);this.tin=filter(2147,24)
-   this.bodyHit=filter(92,2.1);this.clatter=filter(578,3.8)
+   this.floorHit=filter(74,5.1);this.bulkhead=filter(133,10);this.bodyHit=filter(92,2.1);this.clatter=filter(578,3.8)
    this.ringOut=this.chip=this.rearHit=this.trail=this.wheel=this.dust=this.bounce=0
    this.dragPulse=0;this.flare=1470+310*this.random();this.catchTime=1.28+.17*this.random()
    this.wanderLoad=this.loadTarget=this.hunt=this.mesh=this.pad=this.nextLoad=0
    this.release=this.spring=this.springAge=this.patch=this.buffet=0
    this.pedal=filter(174,6)
-   this.steel=this.light=false;this.fields=null;this.gate=1
+   this.floorImpulse=0;this.steel=this.light=false;this.fields=null;this.gate=1
+   this.shock=this.unload=0
    this.events.handover=0;this.events.duration=.37;this.events.shape=1
    this.events.flare=0;this.events.colour=0;this.events.bright=0;this.events.attack=0;this.events.grain=0;this.events.nextPop=0;this.events.started=false
    this.motion=new Listener(sampleRate)
@@ -292,7 +298,7 @@ export class FlatSix {
    this.airL=filter(1325,.87);this.airR=filter(1390,.85)
    this.wind=filter(235,1.03)
    this.frontTread=filter(1530,1.92);this.rearTread=filter(685,1.58);this.loose=filter(3120,1.17)
-   this.scrub=filter(837,3.21);this.whine=filter(1431,4.27);this.squeal=filter(2317,3.81)
+   this.scrub=filter(837,2.95);this.whine=filter(1431,4.27);this.squeal=filter(2317,3.81)
    this.foam=filter(447,.84);this.shore=filter(1650,.66)
    this.brick=filter(1056,1.7)
    this.glassL=0;this.glassR=0;this.dcL=0;this.dcR=0;this.amp=0
@@ -317,10 +323,13 @@ export class FlatSix {
    if(next.epoch!==prev.epoch&&this.events.started){
      if(this.fields)this.fields.mask=0
      if(r)r.reset()
-     this.release=this.spring=this.boost=this.heave=this.ringOut=this.chip=this.trail=this.rearHit=this.bounce=this.events.bump=0
+     this.shock=this.unload=0
+     this.floorImpulse=this.release=this.spring=this.boost=this.heave=this.ringOut=this.chip=this.trail=this.rearHit=this.bounce=this.events.bump=0
      this.space.line.fill(0);this.space.diffL.buf.fill(0);this.space.diffR.buf.fill(0)
+     this.space.ready=false;this.space.hang=this.space.last=0
+     for(const f of [this.floorHit,this.bulkhead])f.x=f.x1=f.y=f.z=0
      for(const line of this.space.hall){line.buf.fill(0);line.value=0}
-     this.motion.head=this.motion.read=0;this.motion.far=false;this.motion.mix=0
+     this.motion.head=this.motion.read=this.motion.returnHead=0;this.motion.far=false;this.motion.mix=0
      this.shiftNo=next.shift||0;this.shiftTime=10;this.gear=next.gear
      this.knock=this.kick=this.pop=this.events.flash=this.events.fall=0
    }
@@ -329,7 +338,7 @@ export class FlatSix {
      this.fields?.play('pedal',.074*prev.brake,.85,this.random())
    }
    if(next.landing&&next.landing!==prev.landing){
-     this.heave=.48+clip(Number(next.hard)||0)
+     this.heave=.19+.66*clip(Number(next.hard)||0)
      this.events.bump=1;this.bounce=.105
      this.spring=this.heave;this.springAge=0
      this.fields?.play('chassis',.5*this.heave,.86,this.random(),.064)
@@ -339,9 +348,8 @@ export class FlatSix {
      this.fields?.play('plastic',this.heave*.15,.74,this.random(),.154)
    }
    if(r){
-     if(next.slip>.28&&next.speed>5&&r.skidTime<=0&&next.rough<.45){
-       r.fire('tyre',4900+next.slip*1350+clip(next.speed/44)*1300,.28*next.slip,this.random())
-       r.skidTime=.46+.14*this.random()
+     if(next.slip>.15&&next.speed>5&&r.skidTime<=0&&next.rough<.45){
+       r.fire('tyre',4560+next.slip*1880+clip(next.speed/44)*1160,.44,this.random())
      }
      if(!this.events.started&&next.start&&next.rpm<1300&&next.speed<1&&next.throttle<.04)r.fire('start',950,.82,this.random())
      if(next.pop>(prev.pop||0)+.12&&(next.shift??this.shiftNo)===this.shiftNo&&!r.shift&&!next.limiter){
@@ -350,7 +358,7 @@ export class FlatSix {
        this.pop=Math.max(this.pop,.94*next.pop);this.kick=Math.max(this.kick,next.pop*.87)
        this.events.flash=Math.max(this.events.flash,.56*next.pop)
      }
-     if(next.limiter&&!prev.limiter)r.limit(this.random())
+     if(next.limiter&&!prev.limiter)r.limit(this.random(),next.rpm)
    }
    if(!this.events.started){
      if(!r&&next.start&&next.speed<1&&next.rpm<1300)this.fields?.play('starter',.075,1.37,this.random())
@@ -359,6 +367,7 @@ export class FlatSix {
    }
    if((next.jolt||0)>prev.jolt+.025){
      this.events.bump=clip(Math.abs(next.jolt)*1.6)
+     if(next.speed>4)this.rearHit=2.46/next.speed
      if(this.fields&&next.jolt>.14){
        this.spring=.51*this.events.bump;this.springAge=0
        this.fields.play('joint',.11*this.events.bump,.63+.004*next.speed,this.random())
@@ -382,7 +391,7 @@ export class FlatSix {
        this.shiftTime=0
        const to=next.rpmTo||next.rpm
        if(r&&(this.up?prev.throttle>.17:to>2800)){
-         r.shiftTo(this.up,next.rpmFrom||prev.rpm,to,next.gear,prev.throttle,next.brake,next.inside,this.random())
+         r.shiftTo(this.up,next.rpmFrom||prev.rpm,to,prev.throttle,next.brake,next.inside,this.random())
        }
        this.shiftLoad=this.up?Math.max(.14,this.state.gas,prev.throttle||0):.33+.36*clip(prev.rpm/7500)
        this.clank=.092+.19*this.shiftLoad
@@ -408,9 +417,14 @@ export class FlatSix {
    const prop=next.knocked&&next.knocked!==prev.knocked
    if((next.impact||0)>prev.impact+.68||prop){
      this.boost=Math.max(this.boost,prop?.76:clip(next.impact*.135,0,1.6))
+     this.shock=Math.max(this.shock,clip(this.boost)*(this.light?.27:1))
+     // Load the floor once at contact. Keep this low resonance centred
+     // while flying fragments and the scraping panel stay at the wall.
+     this.floorImpulse=Math.max(this.floorImpulse,this.boost*(this.light?.11:this.steel?.61:.69))
      if(this.fields){
        const f=this.fields,kind=next.material,level=this.boost,rate=.66+clip(next.speed/60)*.28
        const wood=kind==='fence'||kind==='picket'||kind==='bench'
+       f.hitPan=(next.hitPan||0)*.62
        if(this.light){
          const sign=kind==='sign'
          f.play(wood?'timber':sign?'rail':'plastic',level*(wood?.65:.77),rate,this.random())
@@ -418,13 +432,28 @@ export class FlatSix {
          f.play(wood?'snapwood':sign?'panel':'shock',level*.24,rate*.76,this.random(),.15+.09*this.random())
          f.play(wood?'wood':sign?'sign':'post',level*.135,rate*1.17,this.random(),.39+.14*this.random())
        }else{
-         f.play(this.steel?'rail':'stone',level*.59,rate,this.random())
-         f.play(this.steel?'panel':'buckling',level*.58,rate*.72,this.random(),.013)
-         f.play('crumple',level*.48,rate*.83,this.random(),.049+.032*this.random())
-         if(level>.87)f.play('fracture',level*.32,rate,this.random(),.084+.026*this.random())
-         f.play('scatter',.34*level,rate*1.18,this.random(),.17+.083*this.random())
-         f.play('chips',.16*level,rate*.71,this.random(),.43+.151*this.random())
+         const hard=ease(.53,1.52,level)
+         f.play(this.steel?'rail':'stone',level*(this.steel?.65:.72),rate,this.random())
+         f.play(this.steel?'panel':'buckling',level*.64,rate*.78,this.random(),.008+.024*this.random())
+         if(hard>.03)f.play('crumple',hard*.72,rate*.88,this.random(),.049+.032*this.random())
+         if(level>1.05)f.play('fracture',hard*.31,rate,this.random(),.084+.026*this.random())
+         // A second load through the axle follows the panel failure.
+         const delay=.06+.095*(1-hard)+.038*this.random()
+         f.play(this.steel?'axle':'chassis',level*(.18+.28*hard),rate*.83,this.random(),delay)
+         // Steel sheds a short shower of fast chips. On rock a
+         // second, heavier spill follows the first as the car slides.
+         f.hitPan*=.72
+         if(this.steel){
+           f.play('chips',.13*level,rate*1.35,this.random(),.12+.05*this.random())
+           f.hitPan*=-.61
+           f.play('panel',.14*hard,rate*.81,this.random(),.29+.12*this.random(),.23)
+         }else{
+           f.play('stones',.21*level,rate*.89,this.random(),.15+.09*this.random())
+           f.hitPan*=-.84
+           f.play('scatter',.18*level,rate*1.16,this.random(),.41+.22*this.random(),.34+.14*hard)
+         }
        }
+       f.hitPan=0
      }
      this.ringOut=this.boost;this.trail=.04+.013*this.random()
    }
@@ -490,7 +519,7 @@ export class FlatSix {
    this.events.colour=clip(this.load*(.013+.28*ram+.52*ease(5300,8500,rpm)+.31*scream)+.88*this.events.handover+.82*this.events.flare+.71*this.exhale+.38*s.slip)
    const engine=(1+.21*scream*hard-.25*bell(rpm,6810,365)*short+.115*inside*hard)*firing*near*breath*(1-.08*cut+.12*catchUp+.04*down)*(1-.24*s.limiter)
    if(this.records){
-     this.records.control(s,this.load,n,this.hunt,this.wanderLoad)
+     this.records.control(s,this.load,n,this.hunt,this.wanderLoad,this.gear)
      if(!this.count)return
    }
    // A changing, partly coherent pressure field. The mounts preferentially
@@ -583,7 +612,7 @@ export class FlatSix {
      const r=this.records
      const tape=r.run(s)
      this.events.flare*=1-.000178*k;this.exhale*=1-.000145*k
-     this.mixRoad(tape,0,x,y,z,w)
+     this.mixRoad(tape,r.side,x,y,z,w)
      return
    }
    this.irregular+=(this.strokeRate-this.irregular)*.041*k
@@ -700,7 +729,7 @@ export class FlatSix {
    if(rec){
      const tape=rec.run(s)
      const mix=rec.mix
-     this.mixRoad(near*(1-mix)+mix*tape,live*side*(1-mix),x,y,z,w)
+     this.mixRoad(near*(1-mix)+mix*tape,live*side*(1-mix)+mix*rec.side,x,y,z,w)
    }else this.mixRoad(near,live*side,x,y,z,w)
  }
  mixRoad(near,side,x,y,z,w){
@@ -708,18 +737,19 @@ export class FlatSix {
    // Road and airflow excite broad, independent resonances on each side.
    const speed=Math.min(1.34,s.speed/53)
    const rolling=Math.sqrt(speed)*(1-s.flying)
-   const wheelL=this.bedL.run(x)*.31+this.roadL.run(z)*.049*(1-.65*inside)
-   const wheelR=this.bedR.run(y)*.31+this.roadR.run(w)*.049*(1-.65*inside)
+   const texture=(.085+.058*speed+.06*s.grip)*(1-.42*inside)
+   const wheelL=this.bedL.run(x)*.34+this.roadL.run(z)*texture
+   const wheelR=this.bedR.run(y)*.34+this.roadR.run(w)*texture
    const wind=this.roadWind*(1+2*this.n0+.51*this.patch)
-   const airL=this.airL.run(x)*wind*(.029-.021*inside)*(1+this.buffet)
-   const airR=this.airR.run(y)*wind*(.029-.021*inside)*(1-this.buffet)
+   const airL=this.airL.run(x)*wind*(.056-.035*inside)*(1+this.buffet)
+   const airR=this.airR.run(y)*wind*(.056-.035*inside)*(1-this.buffet)
    const bed=this.susp.run(z)*(.536+.36*inside)*rolling+this.wind.run(w)*(.165+.054*inside)*wind
    this.gravel+=(y-this.gravel)*.024*k
    this.airwash+=(z-this.airwash)*.113*k
-   this.slideAngle+=dt*(708+99*this.gravel+74*Math.sin(23*this.t)+242*s.slip)
+   this.slideAngle+=dt*(681+155*this.gravel+64*this.hunt+323*s.slip+98*(s.frontScrub-s.rearScrub))
    this.slideAngle-=Math.floor(this.slideAngle)
    const song=Math.sin(TAU*this.slideAngle+5*this.airwash)
-   const scrub=this.scrub.run(x*1.35+z*.91+song*.21)*.19+this.whine.run(z+song*.15)*.102
+   const scrub=this.scrub.run(x*1.35+z*.91+song*.14)*.21+this.whine.run(z+song*.098)*.113
    const chatter=this.squeal.run(w*.095+.04*song)*.18
    // The front axle makes a fine hiss, the loaded rear a lower growl.
    const front=this.frontTread.run(z+.4*x)*s.frontScrub*(.112+.032*inside)
@@ -727,28 +757,27 @@ export class FlatSix {
    const gravel=s.rough*(1-s.kerb)*(1-s.snow)
    const grit=this.loose.run(x-y)*rolling*gravel*(.016-.013*s.grass)
    const tread=front+rear+grit
-   const skid=(scrub+chatter)*(1.75*s.slip+.165*s.grip)*(.8+this.gravel)
+   const skid=(scrub+chatter)*(.81*s.slip+.21*s.grip+.24*s.frontScrub)*(.8+this.gravel)
    if(gravel>.03&&x>1-.0011*gravel*rolling*(1-.92*s.grass))this.events.ping=.25+.21*w
    if(s.kerb>.05){
      this.wheel+=s.speed*dt/1.07
-     if(this.wheel>1){this.wheel--;this.events.bump+=s.kerb*rolling*(.82+.27*z)}
+     if(this.wheel>1){this.wheel--;this.events.bump+=s.kerb*rolling*(.37+.21*z)}
    }
-   if(this.bounce>0&&(this.bounce-=dt)<=0)this.heave+=.32
-   if(this.events.bump>.42&&this.rearHit<=0&&s.speed>4)this.rearHit=2.46/s.speed
+   if(this.bounce>0&&(this.bounce-=dt)<=0)this.heave+=.21
    if(this.rearHit>0&&(this.rearHit-=dt)<=0)this.events.bump+=.39
    let rebound=0
    if(this.spring>.001){
      this.springAge+=dt
      const t=this.springAge
      rebound=this.spring*(.23*this.rattle.run(x)+.19*this.gravel)*(.59+.41*Math.cos(75*t))*(1+.29*Math.sin(9.42*t))
-     this.spring*=1-.000167*k
+     this.spring*=1-.000285*k
    }
-   const seam=rebound+this.joint.run((this.events.bump+this.heave)*(z+.37))*.91+this.heave*(.54*this.gravel+.042*x+this.rattle.run(y)*.88)
-   this.heave*=1-.00056*k
+   const seam=rebound+this.joint.run((this.events.bump+this.heave)*(z+.37))*.91+this.heave*(.32*this.gravel+.042*x+this.rattle.run(y)*.88)
+   this.heave*=1-.00083*k
    this.events.bump*=1-.0016*k
    this.dust+=(x-this.dust)*.003*k
    const rough=this.arch.run(this.events.ping*y)*.47+rolling*(
-     gravel*(this.gravel*(.26+.18*s.grass)+(.047+.04*s.grass)*this.airwash+1.79*this.dust*s.grass)+
+     gravel*(this.gravel*(.173+.081*s.grass)+(.037+.022*s.grass)*this.airwash+.94*this.dust*s.grass)+
      s.snow*(.19*this.gravel+.042*this.airwash)+s.kerb*this.gravel*.14)
    this.events.ping*=1-.004*k
    let brakes=0
@@ -769,26 +798,39 @@ export class FlatSix {
      }
      if(z>1-.003*drag)this.chip+=.19+.13*w
      const strike=this.boost+.58*this.chip
-     const crush=this.bodyHit.run((strike+drag*.39)*(y+.52))*(this.light?.41:1.75)
+     const crush=this.bodyHit.run((strike+drag*.31)*(y+.52))*(this.light?.41:1.27)
      const grind=this.clatter.run((x-z)*(this.chip+.46*drag)+this.boost*y)
      const plate=this.shell.run((this.ringOut+drag)*z)*1.3
      const rasp=this.steel?this.rail.run((this.ringOut+drag*.32)*x)*1.61+this.tin.run((strike+drag)*w)*.58:0
-     impact=crush+plate+rasp+grind*(this.light?.81:.61)+this.airwash*(strike*.27+drag*.36)
-     this.chip*=1-.0024*k;this.boost*=1-.00091*k;this.ringOut*=1-(this.steel?.00014:.00028)*k
+     impact=crush+plate+rasp+grind*(this.light?.73:.53)+this.airwash*(strike*.18+drag*.28)
+     this.chip*=1-.0024*k;this.boost*=1-.00132*k;this.ringOut*=1-(this.steel?.00016:.00032)*k
    }
    const open=(1-s.tunnel)*(1-.73*inside)
+   // Body shock briefly masks the drivetrain. Let it recover more
+   // slowly than the sharp initial strike, without touching vehicle RPM.
+   this.shock*=1-.000083*k
+   this.unload+=(this.shock-this.unload)*.009*k
+   const mask=(1-.89*this.unload)*(1-.46*s.scrape)
+   near*=mask;side*=mask
    const field=this.fields
    if(field){field.recorded=!!this.records;field.run(s,x,y,rolling)}
    const spray=.7*s.water+.59*s.falls
    const rush=this.shore.run(z)*(.0017+.011*spray)+this.foam.run(y)*(.054+.96*this.n0)*spray
    const nature=open*(.016*this.n2+rush+(field?field.mid:0))
-   side-=open*(rush*.49*s.waterPan+(field?field.pan:0))+impact*s.hitPan*.59
-   const base=1.95*seam+1.35*bed+1.8*rough+brakes+1.45*(field?field.contacts+impact:1.5*impact)+skid*(1-.74*s.rough)+nature
+   side-=open*(rush*.49*s.waterPan+(field?field.pan:0))+impact*s.hitPan*.55+(field?field.side:0)
+   // The floor flexes first. Its motion excites a shorter, higher
+   // vibration in the bulkhead, audible over the debris in the cabin.
+   const flex=this.floorHit.run(this.floorImpulse)
+   const floor=flex*1.31+this.bulkhead.run(flex+this.floorImpulse)*(3.45+1.75*inside)
+   this.floorImpulse=this.floorImpulse<1e-6?0:this.floorImpulse*(1-.0053*k)
+   const base=floor*(.78+.22*inside)+1.79*seam+1.35*bed+1.58*rough+brakes+1.45*(field?field.contacts*(1+.18*s.scrape)+impact:1.5*impact)+skid*(1-.74*s.rough)+nature
    this.space.run(near+.23*base,s)
-   const ambience=1-inside*.285-hood*.056+.262*s.tunnel
+   const ambience=1-inside*.285-hood*.056+.25*s.tunnel+.21*this.space.hang*(1-s.tunnel)
    const l=near+base-1.48*rough*s.edge*.79+side+this.space.l*ambience+wheelL*rolling+airL+tread*(1-.64*s.tyrePan)
    const r=near+base+1.48*rough*s.edge*.79-side+this.space.r*ambience+wheelR*rolling+airR+tread*(1+.64*s.tyrePan)
-   const lp=Math.min(.99,(.56+inside*(.269*this.events.colour-.469)+.053*hood+.098*s.tunnel)*k)
+   // Keep the cockpit muffled during a closed-pedal rev match.
+   const colour=this.events.colour*(1-.44*(this.records?.blip||0)*(1-s.throttle))
+   const lp=Math.min(.99,(.59+inside*(.17*colour-.438)+.053*hood+.098*s.tunnel)*k)
    this.glassL+=(l-this.glassL)*lp;this.glassR+=(r-this.glassR)*lp
    this.dcL+=.0023*(this.glassL-this.dcL)*k
    this.dcR+=.0023*(this.glassR-this.dcR)*k
@@ -811,6 +853,11 @@ class Listener {
    this.mask=2**Math.ceil(Math.log2(sr*1.6))-1
    this.history=new Float32Array(this.mask+1);this.wave=new Float32Array(this.mask+1)
    this.arrival=new Float64Array(this.mask+1)
+   this.reflected=new Float64Array(this.mask+1)
+   this.slopeWave=new Float32Array(this.mask+1)
+   this.returnHead=this.farAir=0
+   this.ridge=new Pipe(sr,41,.116)
+   this.scree=new Pipe(sr,107,.073)
    this.transition=this.oldL=this.oldR=0
    this.head=this.read=this.distance=this.closing=this.pan=this.side=this.d=0
  }
@@ -820,7 +867,10 @@ class Listener {
    if(!this.far||at.cut||Math.abs(this.d-d)>14){
      if(this.head===0)this.mix=1
      this.transition=this.far?1:0;this.oldL=this.l;this.oldR=this.r
-     this.origin=this.read=this.head;this.d=d;this.pan=at.side||0;this.air=0
+     this.returnHead=this.origin=this.read=this.head
+     this.farAir=this.ridge.value=this.scree.value=0
+     this.ridge.buf.fill(0);this.scree.buf.fill(0)
+     this.d=d;this.pan=at.side||0;this.air=0
    }
    this.far=true;this.distance=d;this.side=clip(at.side||0,-1,1)
    this.closing=clip(at.closing||0,-125,125)
@@ -841,11 +891,17 @@ class Listener {
    this.distance=clip(this.distance-this.closing/this.sr,1,450)
    this.d+=clip((this.distance-this.d)*.0015,-22/this.sr,22/this.sr)
    this.pan+=(this.side-this.pan)*.003*e.k
-   const loss=1/(1+.012*this.d)
+   const loss=1/(1+(.013+.031*(1-this.front))*this.d)
    this.history[j]=(e.left+e.right)*.5
-   this.air+=(this.history[j]-this.air)*loss*(.76-.12*this.front)
-   this.wave[j]=this.air*(1.29-.31*this.front)*12/(6+this.d)
+   this.air+=(this.history[j]-this.air)*loss*(.87-.32*this.front)
+   this.wave[j]=this.air*(1.46-.74*this.front)*12/(6+this.d)
    this.arrival[j]=i+this.d*this.sr/343
+   // The reflected wave leaves the car at the same instant, but its
+   // distance, arrival time and air losses follow the longer path.
+   const path=Math.hypot(this.d,87)
+   this.reflected[j]=i+path*this.sr/343
+   this.farAir+=(this.air-this.farAir)*(.18*e.k)
+   this.slopeWave[j]=this.farAir*(1.32-.46*this.front)*10/path
    let q=this.read
    while(q<i&&this.arrival[(q+1)&m]<=i)q++
    this.read=q
@@ -856,9 +912,19 @@ class Listener {
    const pos=Math.floor(past)
    const v=i<t?(pos<0?0:blend(this.history[pos&m],this.history[(pos+1)&m],past-pos)*Math.min(1,12/(6+this.d))):
      blend(this.wave[q&m],this.wave[(q+1)&m],(i-t)/(u-t))
-   const distant=q-this.origin<this.sr*.234?0:this.wave[(q-Math.floor(this.sr*.234))&m]*.145*(1-e.state.trees)
-   this.l=blend(this.l,protect(v*Math.sqrt(1-.8*this.pan)+distant),this.mix)
-   this.r=blend(this.r,protect(v*Math.sqrt(1+.8*this.pan)+distant*.74),this.mix)
+   // Reflections off the far slope travel farther than the direct path.
+   // Their pitch changes more slowly through closest approach.
+   let a=this.returnHead
+   while(a<i&&this.reflected[(a+1)&m]<=i)a++
+   this.returnHead=a
+   const start=this.reflected[a&m],end=this.reflected[(a+1)&m]
+   const distant=i<start?0:blend(this.slopeWave[a&m],this.slopeWave[(a+1)&m],(i-start)/(end-start))*.69*(1-e.state.trees)
+   // Stagger the softer returns from neighbouring faces. Delay
+   // remains tied to the reflected path as the car recedes.
+   const ridge=this.ridge.read(),scree=this.scree.read()
+   this.ridge.put(distant);this.scree.put(distant)
+   this.l=blend(this.l,protect(v*Math.sqrt(1-.8*this.pan)+.79*distant+.17*ridge+.47*scree),this.mix)
+   this.r=blend(this.r,protect(v*Math.sqrt(1+.8*this.pan)+.38*distant+.59*ridge-.23*scree),this.mix)
    if(this.transition>0){
      this.l=blend(this.l,this.oldL,this.transition)
      this.r=blend(this.r,this.oldR,this.transition)
@@ -894,6 +960,11 @@ class Cursor {
  tune(rpm,step,n){
    this.slew=(step*clip(rpm/this.rpm(),.72,1.42)-this.rate)/n
  }
+ // Side and centre share a cursor, including during a crossfade.
+ stereo(){
+   const t=this.take
+   return t?.side?pcm(t.wave,t.side+Math.min(this.p,t.end-2)-t.start):0
+ }
  read(){
    const value=pcm(this.take.wave,Math.min(this.p,this.take.end-2))
    this.p+=this.rate+=this.slew
@@ -901,37 +972,140 @@ class Cursor {
  }
 }
 
+// A second microphone follows the same crank. Keep only the upper register
+// so two uncorrelated recordings never fight over the exhaust fundamental.
+class UpperMic {
+ constructor(sr){
+   this.step=48000/sr
+   this.a=new Cursor();this.b=new Cursor()
+   this.takes=[]
+   this.glass=new Pipe(sr,.73,.65)
+   this.fade=this.delta=this.side=this.gain=0
+ }
+ control(bank,rpm,n,active){
+   if(!active||rpm<3200||!this.takes.length){
+     this.a.take=null;this.fade=this.gain=0
+     return
+   }
+   const old=this.a,step=this.step
+   if(old.take){
+     old.tune(rpm,step,n)
+     if(this.fade>0){this.b.tune(rpm,step,n);return}
+     if(old.take.end-old.p>3100*old.rate/step&&Math.abs(rpm/old.rpm()-1)<.126)return
+   }
+   let best=Infinity,chosen=null,at=0
+   const future=rpm+.25*clip(bank.slope,-2700,3400)
+   for(const t of this.takes){
+     const map=t.map
+     // Keep each real limiter burst intact, alternating the two takes.
+     if(t.kind==='limit'){
+       const score=t===old.take?1:-map.length
+       if(score<best){best=score;chosen=t;at=1}
+       continue
+     }
+     const reuse=clip(1-(bank.clock-t.used)/1.1)*450
+     for(let j=2;j<map.length-14;j+=3){
+       const d=Math.abs(map[j]-rpm)
+       const score=d-(t.side?365*ease(t.min-360,t.min,rpm):0)+.57*Math.abs(map[Math.min(j+25,map.length-1)]-future)+reuse+
+         (d>rpm*.101?1600:0)+bank.random()*230
+       if(score<best){best=score;chosen=t;at=j}
+     }
+   }
+   if(!chosen)return
+   chosen.used=bank.clock
+   this.a=this.b;this.b=old
+   this.a.take=chosen;this.a.p=chosen.start+480*at
+   this.a.rate=step*clip(rpm/chosen.map[at],.72,1.42);this.a.slew=0
+   if(old.take){
+     this.fade=1
+     this.delta=1/Math.max(1,Math.min(2250/step,(old.take.end-old.p)*.8/old.rate))
+   }
+ }
+ run(amount){
+   let side=this.a.stereo()
+   let x=this.a.take?this.a.read():0
+   if(this.fade>0){
+     const t=this.fade
+     const gain=1+1.5*t*(1-t)
+     side=blend(side,this.b.stereo(),t)*gain
+     x=blend(x,this.b.read(),t)*gain
+     this.fade-=this.delta
+   }
+   this.gain+=((this.a.take?amount:0)-this.gain)*.004*this.step
+   const y=this.gain*x
+   this.side=side*this.gain+.16*(this.glass.read()-y)
+   this.glass.put(y)
+   return y
+ }
+}
+
+// Approximate mesh cycles per metre for reverse and seven forward gears.
+const GEAR_MESH=[96,105,86,74,65,57,51,46]
 class Recordings {
  constructor(bank,sr,seed){
    this.dt=1/sr;this.step=48000/sr
+   this.upper=new UpperMic(sr)
+   this.induction=new UpperMic(sr)
+   this.grit=new UpperMic(sr)
+   this.braking=new UpperMic(sr)
+   this.breaker=new UpperMic(sr)
+   this.mics={edge:this.upper,induction:this.induction,grit:this.grit,braking:this.braking,limit:this.breaker}
+   this.breakLevel=this.gritLevel=this.brakeLevel=0
+   this.bite=this.side=this.boxPhase=this.boxRate=this.boxLevel=this.valveLevel=this.tyreSide=this.tyreLoad=0
+   this.recovery=261
    this.takes=[];this.shots={};this.add(bank)
    this.now=new Cursor();this.last=new Cursor()
    this.next=0
-   this.clock=this.fading=this.fadeStep=this.overlap=this.slope=this.time=0
+   this.clock=this.fading=this.fadeStep=this.overlap=this.slope=this.time=this.hold=0
    this.rpm=0;this.mode='idle';this.cabin=false
-   this.level=this.air=this.mix=this.skidTime=0;this.lastTyre=-1
+   this.level=this.air=this.mix=this.skidTime=0;this.lastTyre=-1;this.tyreCorner=0
    this.open=this.low=this.high=this.release=0
    this.playing=this.head=0
    this.events=Array.from({length:12},()=>({p:0,end:0,d:0,g:0,tyre:false}))
    this.shift=null;this.start=null;this.limiter=this.cutTime=this.drop=this.notch=0;this.edge=1
-   this.pressure=.3;this.approach=false
+   this.cutDepth=0;this.pressure=.3;this.approach=false
    this.cabinTime=-100;this.cabinMic=null
+   this.throat=new Mode(sr,1730,1.52)
+   this.collector=new Mode(sr,810,2.7)
+   this.bankTone=new Mode(sr,202,1.85)
+   this.pipeNote=new Mode(sr,357,1.2)
+   this.plenum=new Mode(sr,1190,5.6)
+   this.horn=new Mode(sr,3080,6.6)
+   this.bloom=this.ring=this.bark=this.breathing=0
+   this.exhaustBrake=0
+   this.trumpet=new Mode(sr,2630,1.2)
+   this.valves=new Mode(sr,4110,1.4)
+   this.draw=this.rasp=this.overrun=this.blip=this.pressureTail=0
+   this.mount=new Mode(sr,93,2.2)
+   this.mesh=new Mode(sr,570,1.3)
+   this.clutch=this.catchIn=this.pulse=this.miss=this.breakup=this.spread=0
    this.seed=seed
  }
  add({index,wave}){
-   for(const [start,kind,min,max,map,mic,source] of index.takes){
-     this.takes.push({start,kind,min,max,map,mic,source,wave,end:start+(map.length-1)*480,used:-100})
+   for(const [start,kind,min,max,map,mic,source,side] of index.takes){
+     const list=this.mics[kind]?.takes??this.takes
+     list.push({start,kind,min,max,map,mic,source,side,wave,end:start+(map.length-1)*480,used:-100})
    }
    for(const name in index){
      if(name==='takes'||name==='sync')continue
      const sounds=this.shots[name]??=[]
-     for(const [p,n,rpm,other,apex,endRpm,source] of index[name])
-       sounds.push({wave,p,n,rpm,other,apex,endRpm,source,used:-100})
+     for(const [p,n,rpm,other,apex,endRpm,source,follow] of index[name])
+       sounds.push({wave,p,n,rpm,other,apex,endRpm,source,follow,used:-100})
    }
  }
  reset(){
-   this.playing=this.limiter=this.cutTime=this.drop=0;this.edge=1;this.shift=this.start=null
+   this.playing=this.limiter=this.cutTime=this.drop=0;this.edge=1;this.shift=this.start=null;this.cutDepth=this.exhaustBrake=0
    this.now.take=null;this.fading=this.rpm=0;this.approach=false;this.cabinTime=-100
+   this.draw=this.rasp=this.overrun=this.blip=this.pressureTail=0
+   this.breakLevel=this.gritLevel=this.brakeLevel=0
+   for(const mic of Object.values(this.mics)){
+     mic.a.take=mic.b.take=null;mic.fade=mic.gain=mic.side=0
+     mic.glass.buf.fill(0);mic.glass.value=0
+   }
+   this.bite=this.side=this.boxPhase=this.boxRate=this.boxLevel=this.valveLevel=this.tyreSide=this.tyreLoad=0
+   this.tyreCorner=0
+   this.bloom=this.ring=this.bark=this.breathing=0
+   this.clutch=this.catchIn=this.pulse=this.miss=this.breakup=this.skidTime=this.hold=0
  }
  random(){
    this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0
@@ -966,7 +1140,10 @@ class Recordings {
    // Look ahead through the measured pitch contour. Among equally useful
    // runs prefer a fresh region, with the right mic and throttle position.
    const slope=clip(this.slope,-4200,4400)
-   const holding=Math.abs(slope)<185||this.limiter>0
+   // A slow climb at the end of a held note still belongs to that
+   // microphone. A brief switch to a pull here sounds like a second cut.
+   const sustain=old.take?.kind==='steady'&&Math.abs(slope)<750&&drive
+   const holding=this.hold>.24||this.limiter>0||sustain
    const horizon=holding?.55+this.random()*.93:clip(rpm*.000245,.18,1.3)
    for(let k=0;k<this.takes.length;k++){
      const t=this.takes[k],kind=t.kind
@@ -975,18 +1152,30 @@ class Recordings {
      if(mode==='idle'){
        if(kind!=='idle')continue
      }else if(kind==='steady'){
-       if(!holding&&old.take?.kind!=='steady'||!drive||rpm<t.min*.935||rpm>t.max*1.065)continue
-       const preferred=!cab&&this.limiter>0?'173346':'lap'
+       // A clutch exchange briefly levels the shaft speed. Don't switch
+       // to a long sixth-gear hold in the middle of an accelerating run.
+       if(!holding||this.shift||!drive||rpm<t.min*.935||rpm>t.max*1.065)continue
+       const preferred=cab?'lap':'173346'
+       if(!cab&&t.mic==='lap')continue
        cost-=t.mic===preferred?9:4
      }else if(kind==='idle')continue
      else if(kind==='power'||kind==='cabin'){
        if(coast&&rpm>1550&&rpm<8350)continue
        if(cab!==(kind==='cabin'))cost+=3.8
        if(!drive)cost+=mode==='roll'?2.4:5
-       if(cab&&t.mic==='lap')cost-=2.2
-       if(drive&&!cab&&!holding){
+       if(cab&&t.mic==='lap')cost-=1.7
+       // Launch control holds the shaft while the wheels catch up.
+       // Retain the same exhaust through that short plateau.
+       if(drive&&!cab&&(!holding||this.hold<1.6&&rpm<6850)){
          if(hood&&t.mic===(rpm<4650?'tour':'298509'))cost-=3.5
          if(!hood&&t.mic==='rear')cost-=1.7
+         // Retain a continuous pull as far as the pitch map allows.
+         // Prefer the closer exhaust under sustained acceleration.
+         if(!hood&&t.source==='ak15242_1')cost-=4.6*ease(2550,4550,rpm)
+         // The 991.2 full-load sweep has a rougher texture in higher
+         // gears. Keep the 991 on quick climbs and launch.
+         if(!hood&&t.source==='a9'&&rpm>6400&&slope<1750)cost-=9.5
+         if(t.source===old.take?.source&&old.take.kind==='power')cost-=1.75
        }
        if(holding&&kind==='power'&&!cab&&rpm>6980)cost+=.4
      }else if(kind==='roll'){
@@ -997,10 +1186,15 @@ class Recordings {
        if(cab!==(kind==='trail'))cost+=3.6
        if(cab&&t.mic==='lap')cost-=1.9
        if(!coast)cost+=2.2
+       if(!cab&&t.source===old.take?.source)cost-=1.25
+       if(!cab&&coast&&t.source==='ak15242_1'){
+         // Retain the same collector on a long descent from the limiter.
+         cost-=3.9*ease(4300,6350,rpm)+9*ease(8110,8750,rpm)
+       }
      }
      if(old.take&&mode===this.mode&&cab===this.cabin&&old.take.mic!==t.mic)
        cost+=holding&&kind==='roll'?.47:2.85
-     if(this.shift?.up&&this.shift.source&&this.shift.source===t.source)cost-=1.95
+     if(this.shift?.source===t.source)cost-=coast?7:1.95
      if(t.mic==='173346'&&kind==='roll')cost+=2
      if(holding&&kind==='roll')cost-=1.9
      cost+=.76*clip(1-(this.clock-t.used)/6)+this.random()*.38
@@ -1059,45 +1253,69 @@ class Recordings {
      const speed=rpm/chosen.map[at]
      p=this.match(p,chosen,speed,rpm)
      const left=(old.take.end-old.p)/Math.max(old.rate,.01)
-     const change=holding&&(old.take.mic!==chosen.mic||mode==='idle')
+     const change=holding||coast&&old.take.source!==chosen.source
      const room=(chosen.end-p-2)/speed/48000
-     const length=Math.min(room,change?.106:clip(218/rpm,.024,.051))
+     const length=Math.min(room,change?(coast?.165:.106):clip(218/rpm,.024,.051))
      this.fadeStep=1/Math.max(1,Math.min(left*.88,length/this.dt))
      this.fading=1
    }
    next.p=p;next.slew=0;next.rate=this.step*clip(rpm/next.rpm(),.72,1.42)
    chosen.used=this.clock
  }
- control(s,load,n,hunt,wander){
+ control(s,load,n,hunt,wander,gear){
    const dt=n*this.dt
    // The flywheel loses a little speed on each interruption. The model
    // already accounts for shaft speed, so cap the extra dip at high revs.
    const off=this.cutTime>0
+   const previousShaft=this.rpm+this.drop
    this.drop+=((off?this.notch:0)-this.drop)*Math.min(1,dt*(off?90:72))
-   const rpm=s.rpm-this.drop*ease(8050,8480,s.rpm)
+   // The physics runs individual ignition cuts. Dampen only the
+   // repeated high-frequency bounce in the rotating assembly.
+   const shaft=this.limiter>0&&this.rpm>8500&&s.rpm>8600?
+     blend(previousShaft,s.rpm,1-Math.exp(-dt*15)):s.rpm
+   const rpm=shaft-this.drop*ease(8050,8480,s.rpm)
+   // Load and unload the contact patch over successive blocks. Wheel
+   // spin and lock add a local pitch change to the selected tyre take.
+   this.tyreLoad+=(s.slip-this.tyreLoad)*(1-Math.exp(-dt*12))
    const shift=this.shift
    if(shift){
      // The first part belongs to the real clutch exchange. Once the clutch
      // bites, draw its tail down to the actual wheel-driven engine speed.
-     const t=clip((shift.p-shift.apex)/shift.tail)
-     const source=blend(shift.entry,shift.exit,t)
+     const map=shift.follow
+     let source
+     if(map&&shift.p>=shift.coupled){
+       const frame=(shift.p-shift.coupled)/480,i=Math.min(map.length-2,frame|0)
+       source=blend(map[i],map[i+1],clip(frame-i))
+     }else{
+       const t=clip((shift.p-shift.apex)/(shift.coupled-shift.apex))
+       source=blend(shift.entry,shift.exit,t)
+     }
      const target=clip(rpm/source,.66,1.3)
      const exchange=(shift.p-shift.from)/(shift.apex-shift.from)
-     const grip=shift.up?ease(.28,1.08,exchange):ease(0,.64,t)
+     const grip=shift.up?ease(.28,1.08,exchange):ease(.66,1.13,exchange)
      const engage=shift.up?blend(shift.ratio,target,ease(.56,1.08,exchange)):target
      const rate=blend(shift.speed,engage,grip)
      shift.slew=(rate*this.step-shift.d)/n
    }
    const slope=this.rpm?(rpm-this.rpm)/dt:0
    this.slope+=(slope-this.slope)*Math.min(1,dt*32)
+   this.hold=Math.abs(this.slope)<185&&!shift?this.hold+dt:0
    this.rpm=rpm
    const cab=s.inside>.48||s.external>.5&&s.front>.54
-   const gas=clip(this.limiter>0?Math.max(s.throttle,load):shift?(shift.up?load:s.gas):s.gas)
+   // Pressure lingers in the exhaust after the throttle closes. The two
+   // heads must still follow the wheels as that energy dies away.
+   const pedalLoad=clip(this.limiter>0?Math.max(s.throttle,load):shift?.up?load:s.gas)
+   const decay=this.overrun>.2?16-7*this.spread:29
+   this.pressureTail=Math.max(pedalLoad,this.pressureTail*Math.exp(-dt*decay))
+   const gas=this.pressureTail
    let mode='power'
-   if(shift&&!shift.up&&shift.p>shift.apex&&s.throttle<.12)mode='coast'
-   else if(rpm<998)mode='idle'
+   if(rpm<998)mode='idle'
    else if(gas<(this.mode==='coast'?.135:.065))mode='coast'
    else if(gas<(this.mode==='roll'?.47:.36)&&rpm<5620)mode='roll'
+   // Keep the wheels driving the same coast mic under a braking blip.
+   // If a new take is needed on the way up, cue it near the peak.
+   const matching=shift&&!shift.up&&s.throttle<.12
+   if(matching)mode='coast'
    const t=this.now.take
    // Keep the subtlety of the original driver's small changes in load.
    // Both cursors see the same crank throughout a join.
@@ -1109,22 +1327,79 @@ class Recordings {
      if(this.fading>0)this.last.tune(target,this.step,n)
    }
    if(this.fading<=0){
-     const limit=mode==='idle'?1.5:.066
+     const limit=mode==='idle'?1.5:matching?.23:mode==='coast'?(rpm>8100?.155:.105):
+       shift?.up&&shift.p<shift.apex?.27:t?.kind==='steady'?.09:.071
      const end=t&&(t.end-this.now.p)<(rpm<4200?2680:1560)*this.now.rate/this.step
      const slip=t&&Math.abs(rpm/this.now.rpm()-1)>limit&&this.time>.04
-     const change=this.time>this.next&&(Math.abs(this.slope)<120||this.next===0)
-     if(!t||end||slip||change||mode!==this.mode||cab!==this.cabin)this.seek(rpm,mode,cab,s.hood>.5)
+     const change=this.time>this.next&&this.hold>.24
+     if(!t||end||slip||change||mode!==this.mode||cab!==this.cabin){
+       if(matching&&shift.p<shift.apex){
+         this.seek(Math.max(rpm,.945*shift.peak),mode,cab,s.hood>.5)
+         if(this.now.take)this.now.rate=this.step*clip(rpm/this.now.rpm(),.72,1.42)
+       }else this.seek(rpm,mode,cab,s.hood>.5)
+     }
    }
    const rev=clip((rpm-1000)/7900)
    const pedal=Math.sqrt(gas)
-   const coast=.24+.39*rev+.15*s.brake
-   const loud=.62+.52*rev+.28*rev*rev
+   this.overrun*=Math.exp(-dt*(3.48-2.14*this.spread))
+   this.blip*=Math.exp(-dt*5.2)
+   // The exhaust remains hot after the intake closes. The wider the
+   // ratio step, the longer the high orders persist on engine braking.
+   const trailing=ease(2850,5300,rpm)*(1-s.throttle)*(.43*s.brake+.57*this.overrun)
+   this.exhaustBrake+=(trailing-this.exhaustBrake)*(1-Math.exp(-dt*(trailing>this.exhaustBrake?28:10+22*s.throttle)))
+   const coast=.204+.5*rev+.23*s.brake+.09*this.exhaustBrake+this.overrun*(.59+.02*s.inside)
+   const loud=.62+.4*rev+.31*rev*rev
    const idle=1-ease(1050,1820,rpm)
-   const volume=blend(coast,loud,pedal)+.21*idle*(1-gas)
+   const volume=blend(coast,loud,matching?.24*pedal:pedal)*(1-this.blip*(.19*s.inside+.08))+.15*idle*(1-gas)+.22*this.exhaustBrake
    const front=s.external*s.front
-   this.level=volume*(1-.18*s.inside-.07*s.hood)*(1+.17*s.external-.27*front)*(1+.18*breath)
-   this.open=.37+.22*gas+.074*rev+.19*breath-.14*s.external
-   this.high=gas*(.07+.15*ease(5700,7900,rpm))+.13*s.hood+.29*breath-.14*s.external+.055*front
+   this.level=volume*(1-.19*s.inside-.07*s.hood)*(1+.17*s.external-.27*front)*(1+.12*breath)
+   this.open=.355+(.09+.2*ease(6320,8200,rpm))*gas+.067*rev+.19*breath-.14*s.external
+   this.high=.08*this.overrun+(matching?.12:gas)*(.04+.17*ease(6550,8430,rpm))+.13*s.hood+.29*breath-.14*s.external+.055*front
+   // Open throttles expose the intake runners. Excite them with the
+   // actual microphone signal so individual firings and misses survive.
+   const wide=ease(.16,.95,gas)*(1-this.blip*(.84+.08*s.inside))
+   const draw=(.11*ease(4800,6250,rpm)+.89*ease(6250,7540,rpm))*Math.max(wide,this.overrun*.61)
+   const rasp=ease(7330,8690,rpm)*wide
+   // As harmonics pass through the inlet resonances, the lower one
+   // gives way to the upper one. Leave their centres fixed in Hz so
+   // they catch successive orders instead of whistling with the crank.
+   const flow=wide*(1-this.cutDepth*.9)
+   const reach=ease(6590,8040,rpm)
+   const bloom=flow*reach*(1-.84*ease(7900,8690,rpm))
+   const ring=flow*ease(7700,8650,rpm)
+   this.bloom+=(bloom-this.bloom)*(1-Math.exp(-dt*36))
+   this.ring+=(ring-this.ring)*(1-Math.exp(-dt*42))
+   this.breathing=clip((wander-hunt)*1.6,-.65,.65)
+   const gulp=matching?ease(0,2000,shift.p-shift.from)*ease(2500,0,shift.p-shift.apex):0
+   this.bark+=(gulp*(.25+.8*this.spread)-this.bark)*(1-Math.exp(-dt*115))
+   this.draw+=(draw-this.draw)*(1-Math.exp(-dt*51))
+   this.rasp+=(rasp-this.rasp)*(1-Math.exp(-dt*44))
+   // Different exhaust orders come through the tailpipes at different
+   // speeds. Keep this layer low at launch and ease it back on the cut.
+   this.bite=(.045*bell(rpm,6960,385)+.115*bell(rpm,8210,440))*wide
+   this.upper.control(this,rpm,n,this.draw>.003||this.exhaustBrake>.005)
+   this.induction.control(this,rpm,n,this.draw>.003&&rpm>5100)
+   // Follow the load through distinct power and trailing-throttle mics.
+   // Preserve the flutter of a sustained limiter burst on its own clock.
+   const cutting=this.limiter>0&&s.throttle>.4&&rpm>8450
+   this.breakLevel+=((cutting?1:0)-this.breakLevel)*(1-Math.exp(-dt*(cutting?14:62)))
+   this.breaker.control(this,8880,n,this.breakLevel>.002)
+   this.gritLevel=wide*ease(4200,6450,rpm)*(.22+.39*reach+.132*ring+.15*bell(rpm,7040,380))*(1-.64*this.breakLevel)
+   this.brakeLevel=this.exhaustBrake*(.74+.28*this.overrun)*ease(3380,5100,rpm)
+   this.grit.control(this,rpm,n,this.gritLevel>.002||this.grit.gain>.002)
+   this.braking.control(this,rpm,n,this.brakeLevel>.002||this.braking.gain>.002)
+   // The cam train keeps turning on a closed throttle. The induction
+   // roar, in contrast, follows pedal opening and fades through a lift.
+   this.valveLevel=ease(5300,8850,rpm)*(.033+.039*wide)
+   // Approximate gear mesh from rear wheel speed and the selected gear.
+   // Keep the shaft turning during a blip, with the load off the teeth.
+   const wheel=Math.abs(s.speed+.5*(s.wheelRL+s.wheelRR))
+   const ratio=GEAR_MESH[gear]||GEAR_MESH[1]
+   const hz=wheel*ratio
+   const engaged=shift?ease(.015,.15,(shift.p-shift.apex)/48000):1
+   this.boxRate+=(Math.min(4900,hz)*this.dt-this.boxRate)*(1-Math.exp(-dt*160))
+   const whine=ease(6,23,wheel)*(.002+.018*s.inside)*(.44+.42*s.throttle+.58*s.brake)
+   this.boxLevel+=(whine*engaged-this.boxLevel)*(1-Math.exp(-dt*65))
  }
  passing(motion,speed){
    // Time the broadband peak to the closest approach. Emission still
@@ -1146,9 +1421,11 @@ class Recordings {
      const d=other?Math.abs(other/rpm-q.other/q.rpm)*9:0
      // Keep a pull on one exhaust mic. A short stack of close-ratio
      // cabin shifts benefits from changing the intake recording.
-     const match=(name==='up'||name==='insideUp')&&q.source&&q.source===this.now.take?.source
+     const match=q.source&&q.source===this.now.take?.source
+     const sustained=name==='down'&&(q.source==='a2'||q.source==='ak15242_1')
+     const cut=name==='up'&&rpm>7900&&q.source==='ak15242_1'
      const repeat=name==='insideUp'&&other/rpm>.73&&this.clock-this.cabinTime<4.2&&q.source===this.cabinMic
-     const cost=d+Math.abs(rpm/q.rpm-1)*4+2.6*clip(1-(this.clock-q.used)/10)+this.random()*.64-(match?.82:0)+(repeat?1.38:0)
+     const cost=d+Math.abs(rpm/q.rpm-1)*4+2.6*clip(1-(this.clock-q.used)/10)+this.random()*.64-(match?1.5:0)-(sustained?1.32:0)-(cut?1.79:0)+(repeat?1.38:0)-(q.follow?.length?1.2:0)
      if(cost<score){score=cost;take=q}
    }
    take.used=this.clock
@@ -1163,35 +1440,65 @@ class Recordings {
    const speed=e.tyre?clip(rpm/take.rpm,.74,1.18)*(1+.028*rand):
      name==='start'?1:clip(rpm/take.rpm,change?.76:.93,change?1.14:1.07)
    e.d=this.step*speed
-   e.cross=1/Math.min(take.n*.25,change?1750:480)
+   if(e.tyre){
+     // Stagger the four corners, alternating axles and sides.
+     e.corner=this.tyreCorner++&3
+     e.bias=rand*.072
+     this.skidTime=(.46+.12*rand)*take.n/(speed*48000)
+   }
+
    if(change){
-     if(this.shift)this.shift.fade=1-this.dt*126
+     if(this.shift){
+       this.shift.g*=this.shift.weight
+       this.shift.fade=1-this.dt*126
+     }
      this.shift=e
+     e.weight=0
      e.up=name==='up'||name==='insideUp'
-     e.speed=speed;e.source=take.source
+     e.speed=speed;e.source=take.source;e.peak=rpm
      e.ratio=clip(other/take.other,.74,1.26)
      e.apex=take.p+(take.apex?48*take.apex:take.n*.56)
+     // Remove pre-roll, not pitch. The PDK blip peaks at 55% of
+     // its 140 ms stroke, with a little more time for wider splits.
+     const lead=e.up?(take.source==='ak15242_1'?.153:.112):.060+.039*this.spread+.009*rand
+     e.p=e.from=Math.max(e.from,e.apex-48000*speed*lead)
      e.tail=e.end-e.apex
+     e.follow=take.follow
+     e.coupled=e.end-(e.follow?(e.follow.length-1)*480:0)
      e.entry=e.up?take.other:take.rpm
-     e.exit=take.endRpm||e.entry
+     e.exit=e.follow?e.follow[0]:take.endRpm||e.entry
    }
    if(name==='start')this.start=e
  }
- shiftTo(up,from,to,gear,throttle,brake,inside,rnd){
+ shiftTo(up,from,to,throttle,brake,inside,rnd){
    const cabin=inside>.5&&(up?from>7150:to>5500)
    const key=up?(cabin?'insideUp':'up'):(cabin?'insideDown':'down')
-   const level=up?(.58+.71*throttle)*clip(from/8100,.49,1)*(1-.13*inside):
-     (.62+.31*brake+.14*clip((to-from)/2100)+.06*rnd)*clip(to/6900,.5,1)
-   const first=gear===1&&!up
-   this.fire(this.shots[key]&&!first?key:up?'up':'down',up?from:to,level,rnd,up?to:from)
+   const level=up?(.54+.81*throttle)*clip(from/8100,.49,1)*(1-.13*inside):
+     (1.05+.28*brake+.29*clip((to-from)/2500)+.08*rnd)*(1-.24*inside)*clip(to/6900,.5,1)
+   if(!up){
+     // Gear spacing controls the time available for the blip. A
+     // larger ratio step pushes a longer pulse through the mounts.
+     this.spread=ease(.16,.36,(to-from)/Math.max(950,from))
+     this.overrun=clip(to/8000)*(.44+.24*this.spread+.32*brake)
+     this.blip=1-.31*this.spread
+   }
+   this.catchIn=up?.097:.076+.045*this.spread+.028*(1-brake)
+   this.torque=(up?throttle:.84+.66*brake)*clip(Math.abs(to-from)/2200,.38,1)
+   this.fire(this.shots[key]?key:up?'up':'down',up?from:to,level,rnd,up?to:from)
  }
- limit(rnd){
+ limit(rnd,rpm){
    // Cut pressure, never retrigger a firecracker for each spark cut.
-   if(this.limiter<=0)this.next=0
+   const repeated=this.limiter>0
    this.limiter=.14
-   this.cutTime=.04+.013*rnd
-   this.pressure=.054+.35*this.random()
-   this.notch=157+104*rnd
+   const excess=ease(8710,9025,rpm)
+   // The physics interrupts torque every 90 ms. Residual pressure
+   // can bridge a short cut. A longer interruption clears the bank
+   // and takes longer to refill on the next firing strokes.
+   const severity=repeated?this.random()**1.4:.5
+   this.cutTime=repeated?.012+.052*severity+.006*rnd:.026+.011*excess+.018*rnd
+   this.pressure=repeated?.93-.42*severity:.51-.19*excess+.33*this.random()
+   this.recovery=repeated?315-195*severity:130+145*this.random()+95*(1-excess)
+   this.notch=repeated?8+60*severity:29+21*excess+13*rnd
  }
  run(s){
    const dt=this.dt
@@ -1209,10 +1516,23 @@ class Recordings {
    this.release+=(this.level-this.release)*dt*195
    const tone=this.air+(y-this.low)*this.high
    const cut=this.cutTime>0
-   this.edge+=((cut?this.pressure:1)-this.edge)*Math.min(1,dt*(cut?134:261))
+   // During a cut individual firing opportunities drop out. Leave
+   // induction and the low orders turning between those impulses.
+   if(this.limiter>0){
+     this.pulse+=s.rpm*dt/20
+     if(this.pulse>=1){
+       this.pulse--
+       this.miss=cut&&this.random()>this.pressure?1:0
+     }
+   }else this.miss=0
+   this.cutDepth+=((this.limiter>0?1:0)-this.cutDepth)*dt*41
+   this.breakup+=(this.miss-this.breakup)*dt*2700
+   this.edge+=((cut?this.pressure:1)-this.edge)*Math.min(1,dt*(cut?134:this.recovery))
    // Low pressure in the collectors outlasts the high-frequency firing edge.
-   const body=tone*this.edge+this.low*(.21+.64*this.edge)*(1-this.edge)
-   let sum=0,duck=1
+   const firing=tone-(tone-this.low)*(.21*this.cutDepth+.115*this.breakup)
+   const body=firing*this.edge+this.low*(.49+.22*this.edge)*(1-this.edge)
+   let sum=0,duck=1,change=0
+   this.tyreSide=0
    for(let bits=this.playing;bits;bits&=bits-1){
      const i=31-Math.clz32(bits&-bits),e=this.events[i],w=e.wave
      let weight=1
@@ -1225,14 +1545,43 @@ class Recordings {
      }else if(e.rush){
        weight=s.external*(.28+2.88*s.front*(1-s.front))*clip((e.p-e.from)/740)
      }else if(e===this.shift){
-       weight=clip(Math.min((e.p-e.from)/520,(e.end-e.p)*e.cross))
-       duck*=1-weight
-       weight*=1+.69*weight*(1-weight)
+       // A clutch exchange is a single acoustic event. Cross into the
+       // recorded shift through the opening, stay on that mic through
+       // the catch, then return to the wheel-driven take on the tail.
+       const attack=ease(0,e.up?540:360+980*this.spread,e.p-e.from)
+       const tail=ease(0,e.up?.69:1.25-.77*this.spread+.16*s.brake,(e.end-e.p)/e.tail)
+       const grab=ease(.03,.64,s.throttle)*ease(0,4200,e.p-e.apex)
+       const follow=e.up?.995:(.33+.16*this.spread+.48*ease(0,1770,e.p-e.apex))*(1-.76*grab)
+       e.weight=weight=attack*tail*follow
+       duck*=Math.sqrt(1-weight*weight)
+       change=pcm(w,e.p)*e.g*weight
        e.d+=e.slew
+     }else if(e.tyre){
+       weight=clip(Math.min(e.p-e.from,e.end-e.p)/5400)*ease(.04,.44,s.slip)*(1-s.rough)
+       const front=!(e.corner&1),right=e.corner===1||e.corner===2
+       const wheel=front?(right?s.wheelFR:s.wheelFL):(right?s.wheelRR:s.wheelRL)
+       const load=front?s.frontScrub:s.rearScrub
+       const slip=clip(wheel/17,-1,1)
+       const patch=clip((s.slip-this.tyreLoad)*9,-1,1)
+       // Tread unloads in patches on the way back to grip. Each corner
+       // has its own pitch and falls away at a different rate.
+       const release=Math.max(0,-patch)
+       const tread=e.corner<2?this.breathing:-this.breathing
+       const pitch=.51+.428*s.slip+.17*load+.13*clip(s.speed/44)+(front?.051:-.055)
+         +.19*slip+e.bias*(1+.7*release)+.104*patch+.043*this.tyreLoad*patch*s.tyrePan+.094*tread
+       weight*=(1-release*(front?.17:.32))*(1+.45*tread)
+       const target=this.step*clip(pitch,.51,1.28)
+       e.d+=(target-e.d)*dt*(target>e.d?17:front?11:7)
+       e.pan=(right?.25:-.25)+.38*s.tyrePan
+       weight*=clip(.58+.42*load+.23*Math.abs(slip)+2.2*(s.slip-this.tyreLoad),.34,1.18)
      }
      e.attack*=e.fade
-     const g=e.g*e.attack*weight*(e.tyre?s.slip:1)
-     sum+=pcm(w,e.p)*g
+     if(e!==this.shift){
+       const g=e.g*e.attack*weight*(e.tyre?s.slip:1)
+       const x=pcm(w,e.p)
+       if(e.tyre)this.tyreSide-=x*g*e.pan
+       sum+=x*g
+     }
      e.p+=e.d
      if(e.p>=e.end||e.attack<.0004){
        this.playing&=~(1<<i)
@@ -1240,7 +1589,48 @@ class Recordings {
        if(e===this.start)this.start=null
      }
    }
-   return body*this.release*duck+sum
+   const burst=this.breakLevel
+   const raw=body*this.release*duck*(1-.05*burst)+change
+   const pipe=this.pipeNote.run(raw)
+   const motor=raw-(this.exhaustBrake*.44+.23*this.rasp+this.bloom*(.37+.18*this.breathing))*pipe
+   const throat=this.throat.run(motor),trumpet=this.trumpet.run(motor)
+   const open=this.draw*(1-.26*this.cutDepth)*(1-.18*s.inside+.16*s.hood+.12*s.front)
+   // Ease the strong sixth order as it crosses 810 Hz. Retain the
+   // half-order growl beneath it, particularly on the exterior mic.
+   const exhaust=this.bankTone.run(motor)*.56-this.collector.run(motor)*.35
+   const tail=this.exhaustBrake*(throat*.24+trumpet*.1+.45*exhaust)
+   const intake=open*(.09*throat+.14*trumpet)+this.rasp*(.055*throat+.038*trumpet)
+   const bright=open*(.133+this.bite)+this.rasp*(.19+.13*this.breathing)
+   const brake=.114*this.exhaustBrake+.095*this.overrun*ease(3200,4600,this.rpm)
+   const flow=(duck+.23*(1-duck)*this.exhaustBrake)*(.17+.83*this.edge)*(1-.34*burst)
+   const edge=this.upper.run((bright+brake)*flow*(1-.54*this.cutDepth)*(1-.64*s.inside))
+   // The onboard mic adds the upper firing orders to the exhaust.
+   // Let the last thousand revs open the airbox even in the cockpit.
+   const intakeGain=(.126*open+.24*this.rasp)*(1-.36*this.breathing)*ease(5100,6250,this.rpm)
+   const induction=this.induction.run(intakeGain*duck*(1-.12*s.inside)*(1-.26*this.cutDepth))
+   const valves=this.valves.run(tone)*(this.valveLevel+(.07*open+.18*this.rasp)*duck)*(1-.65*this.cutDepth)
+   const plenum=this.plenum.run(motor+induction)
+   const horn=this.horn.run(motor+edge)
+   const surge=plenum*(1.44*this.bloom+.62*this.bark)*(1+.72*this.breathing)
+     +horn*(.79*this.ring+.45*this.bark)*(1-.67*this.breathing)
+   const grit=this.grit.run(this.gritLevel*duck*(1-.5*s.inside)*(1.16+.42*this.breathing))
+   const braking=this.braking.run(this.brakeLevel*(.4+.6*duck)*(1-.58*s.inside))
+   const limiter=this.breaker.run(.275*burst*(1-.46*s.inside))
+   this.side=this.upper.side+this.induction.side*.87+this.tyreSide+.63*this.grit.side+.44*this.braking.side
+   this.boxPhase+=this.boxRate
+   if(this.boxPhase>=1)this.boxPhase--
+   const gearbox=this.boxLevel*Math.sin(TAU*this.boxPhase)
+   // The clutch closing puts an impulse through the mounts. Its bass
+   // travels through the body even in the middle of a torque cut.
+   let catchSound=0
+   if(this.catchIn>0&&(this.catchIn-=dt)<=0)this.clutch=this.torque
+   if(this.clutch>.00001){
+     const drive=this.clutch
+     this.clutch*=1-(this.shift?.up?81:76-31*this.spread)*dt
+     catchSound=this.mount.run(drive)*(1.54+1.2*s.inside)+this.mesh.run(drive+motor*drive)*.91
+   }
+   return motor*(1-.045*this.draw)+exhaust*open*(1-.63*s.inside)+intake+tail
+     +edge+induction+surge+valves+gearbox+catchSound+sum+grit+braking+limiter
  }
 }
 
@@ -1249,14 +1639,16 @@ class Recordings {
 class Field {
  constructor({index,wave},sr){
    this.index=index;this.wave=wave;this.step=44100/sr;this.sr=sr
-   this.bird=1.32*sr;this.bell=.63*sr;this.birdNo=this.bellNo=0
+   this.bird=1.61*sr;this.bell=.46*sr;this.birdNo=this.bellNo=0
    this.mid=this.pan=this.voice=this.clank=this.p=this.q=this.bp=this.bq=this.birdSide=0
    this.water=index.brook[0][0];this.water2=this.water+90037
    this.chirp=this.stop=0;this.fall=index.falls[0][0];this.insect=index.insect[0][0]
    this.buzz=this.brake=this.tick=this.road=this.roll=this.fleck=0;this.gust=index.gust[0][0];this.steel=false;this.contacts=this.mask=this.slot=this.grains=0
    this.last=Object.create(null)
    for(const name in index)this.last[name]=0
-   this.voices=Array.from({length:16},()=>({p:0,end:0,d:0,g:0,wait:0,low:0,alpha:0,start:0,fade:0,idle:false}))
+   this.side=this.hitPan=0
+   this.bassRate=1-Math.exp(-TAU*135/sr)
+   this.voices=Array.from({length:16},()=>({p:0,end:0,d:0,g:0,wait:0,low:0,alpha:0,start:0,fade:0,idle:false,pan:0}))
  }
  play(name,level,pitch,x,delay=0,grain=0){
    const list=this.index[name],n=list.length,last=this.last[name]||0
@@ -1268,6 +1660,13 @@ class Field {
    this.mask|=1<<i
    v.p=pair[0];v.end=pair[1];v.d=this.step*pitch*(1+.147*x)
    v.idle=name==='idle';v.fade=0
+   v.pan=this.hitPan
+   v.bass=0
+   v.heavy=name==='stone'||name==='stones'||name==='buckling'||name==='crumple'||name==='chassis'||name==='shock'
+   v.origin=v.p
+   // Leave short scrape grains and loose chips intact. Heavy contact
+   // recordings carry a long rolling tail that stacks with the scrape.
+   v.damp=v.heavy&&!grain?1/(v.end-v.p):0
    if(grain){
      const length=Math.min(grain*44100,(v.end-v.p)*.72)
      v.p+=(v.end-v.p-length)*(.49+.33*x)
@@ -1279,24 +1678,26 @@ class Field {
    const w=this.wave,step=this.step
    if(rolling>.1&&--this.road<=0){
      this.road=this.sr*(.253+.068*x)/(rolling+.25)
-     this.play('road',rolling*.018*(1-.64*s.rough),.45+.56*rolling,y)
+     this.play('road',rolling*(.043+.025*s.grip)*(1-.64*s.rough),.45+.56*rolling,y)
    }
    if(rolling>.04&&s.rough>.04&&s.kerb<.1&&--this.roll<=0){
      const snow=s.snow>.2,grass=s.grass>.2
-     this.roll=this.sr*(.015+.009*x)/(.59+rolling)
-     this.play(snow?'snowpack':grass?'blades':'pebbles',s.rough*rolling*(snow?.079:grass?.116:.089),snow?.81:grass?1.16:.83+.37*rolling,y,0,.053+.022*x)
+     this.roll=this.sr*(.021+.014*x)/(.59+rolling)
+     this.play(snow?'snowpack':grass?'blades':'pebbles',s.rough*rolling*(snow?.086:grass?.077:.122),snow?.81:grass?.88:.83+.37*rolling,y,0,.063+.038*x)
      if(this.fleck<=0){
        this.fleck=this.sr*(.39+.14*y)
-       this.play(snow?'powder':grass?'turf':'track',s.rough*rolling*(snow?.225:grass?.19:.149),snow?.86:.68+.59*rolling,x,0,snow?.41:0)
+       this.play(snow?'powder':grass?'turf':'track',s.rough*rolling*(snow?.21:grass?.14:.18),snow?.86:.68+.59*rolling,x,0,snow?.41:0)
      }
    }
    if(this.fleck>0)this.fleck--
    if((s.scrape>.06||s.kerb>.1)&&rolling>.04&&--this.grains<=0){
      if(s.scrape>.06){
-       this.grains=this.sr*(.097+.056*y)/(.52+rolling)
+       this.hitPan=s.hitPan*.59
+       this.grains=this.sr*(.12+.071*y)/(.52+rolling)
        const name=this.steel?(x>.44?'skate':'steel'):x>.09?'scatter':'stones'
-       if(!this.steel&&y>.31)this.play('stone',.16*rolling*s.scrape,1.22+.46*x,y)
-       this.play(name,(.49+.17*y)*s.scrape*rolling,.58+.49*rolling,x,0,.29+.108*y)
+       if(!this.steel&&y>.31)this.play('stone',.12*rolling*s.scrape,1.22+.46*x,y,0,.12)
+       this.play(name,(.49+.17*y)*s.scrape*rolling,.62+.49*rolling,x,0,.23+.091*y)
+       this.hitPan=0
      }else{
        this.grains=this.sr*2.14/Math.max(6,s.speed)
        this.play('axle',.22*s.kerb*rolling,1.37,x,0,.074)
@@ -1313,12 +1714,22 @@ class Field {
      this.play('idle',.073*(1-s.gas),1.16,x)
    }
    let contact=0
+   this.side=0
    for(let bits=this.mask;bits;bits&=bits-1){
      const i=31-Math.clz32(bits&-bits),v=this.voices[i]
      if(v.wait-->0)continue
      v.low+=(pcm(w,v.p)-v.low)*v.alpha
      if(v.idle&&s.rpm>1280)v.g*=1-36/this.sr
-     contact+=v.g*v.low*(v.fade?Math.min(1,(v.p-v.start)*v.fade,(v.end-v.p)*v.fade):1);v.p+=v.d
+     // Keep the initial body thump. Long low-frequency tails on the
+     // rock and chassis recordings can otherwise mask the debris.
+     let value=v.low
+     if(v.heavy){
+       v.bass+=(value-v.bass)*this.bassRate
+       value-=v.bass*(.18+.59*ease(1750,9600,v.p-v.origin))
+       if(v.damp)value*=1-ease(.31,.85,(v.p-v.origin)*v.damp)
+     }
+     const sample=v.g*value*(v.fade?Math.min(1,(v.p-v.start)*v.fade,(v.end-v.p)*v.fade):1)
+     contact+=sample;this.side+=sample*v.pan;v.p+=v.d
      if(v.p>=v.end)this.mask&=~(1<<i)
    }
    const gust=this.index.gust[0]
@@ -1330,7 +1741,7 @@ class Field {
      this.birdNo=(this.birdNo+1+Math.floor((1+x)*2.49))%6
      const pair=this.index.bird[this.birdNo]
      this.p=pair[0];this.q=pair[1];this.voice=step*(1+.076*y)
-     this.birdSide=x*.7;this.bird=(9+3.7*y)*this.sr
+     this.birdSide=x*.77;this.bird=(9+3.7*y)*this.sr
    }
    if(--this.bell<0){
      this.bellNo=(this.bellNo+(y>0?1:3))%4
@@ -1338,22 +1749,25 @@ class Field {
      this.bp=pair[0];this.bq=pair[1];this.clank=step*(.96+.069*x)
      this.bell=(pair[1]-pair[0])/this.clank+(1.7+1.49*y)*this.sr
    }
-   let bird=0,bell=0,brook=0
+   let bird=0,bell=0,brook=0,bank=0
    if(this.p<this.q){
-     bird=pcm(w,this.p)*(.0009+.023*s.trees+.029*s.meadow)*(1-.75*rolling)
+     bird=pcm(w,this.p)*(.001+.025*s.trees+.032*s.meadow)*(1-.57*rolling)
      this.p+=this.voice
    }
-   if(this.bp<this.bq){bell=pcm(w,this.bp)*s.herd*.063;this.bp+=this.clank}
+   if(this.bp<this.bq){bell=pcm(w,this.bp)*s.herd*.059;this.bp+=this.clank}
    if(s.water>.001){
      const pair=this.index.brook[0]
-     brook=(pcm(w,this.water)+pcm(w,this.water2)*.24)*s.water*.063
+     // The nearby bank is distinct from the broader spray beyond it.
+     const near=pcm(w,this.water),far=pcm(w,this.water2)
+     bank=(near-far)*s.water*.028
+     brook=(near+far*.63)*s.water*.122
      this.water+=step*.94;this.water2+=step*1.058
      if(this.water>=pair[1])this.water=pair[0]
      if(this.water2>=pair[1])this.water2=pair[0]
    }
    if(s.falls>.001){
      const pair=this.index.falls[0]
-     brook+=pcm(w,this.fall)*s.falls*.109
+     brook+=pcm(w,this.fall)*s.falls*.165
      this.fall+=step
      if(this.fall>=pair[1])this.fall=pair[0]
    }
@@ -1367,11 +1781,11 @@ class Field {
        this.chirp+=step
      }
      const pair=this.index.insect[0]
-     bird+=pcm(w,this.insect)*s.meadow*.008*(1-rolling/.34)*(.63+.37*Math.sin(this.insect*.000013))
+     bird+=pcm(w,this.insect)*s.meadow*.017*(1-rolling/.34)*(.63+.37*Math.sin(this.insect*.000013))
      this.insect+=step
      if(this.insect>=pair[1])this.insect=pair[0]
    }
    this.mid=bird+bell+brook
-   this.pan=bird*this.birdSide+bell*.65*s.herdPan+brook*.57*s.waterPan
+   this.pan=bird*this.birdSide+bell*.65*s.herdPan+brook*.48*s.waterPan+bank
  }
 }

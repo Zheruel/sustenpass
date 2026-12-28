@@ -155,11 +155,11 @@ if(!requested.length||requested.some(name=>['alpine','gt3-drive','gt3-cabin'].in
 const motor=await moduleFor(program
  .replace('if(rolling>.1&&--this.road','if(false&&--this.road')
  .replace('this.contacts=contact+air','this.contacts=contact')
- .replace('e.tyre?s.slip:1','e.tyre?0:1').replace(/const base=1\.55\*seam.*/, 'const base=0')
+ .replace('e.tyre?s.slip:1','e.tyre?0:1').replace(/const base=.*\*seam.*/, 'const base=0')
  .replace(/const l=near\+base.*/, 'const l=near+side+(field?field.contacts:0)')
  .replace(/const r=near\+base.*/, 'const r=near-side+(field?field.contacts:0)'))
 const stems=await moduleFor(program
- .replace('mixRoad(near,side,x,y,z,w){','mixRoad(near,side,x,y,z,w){near=this.records.solo||0;side=0')
+ .replace('mixRoad(near,side,x,y,z,w){','mixRoad(near,side,x,y,z,w){near=this.records.solo||0;side=this.records.tyreSide||0')
  .replace('const wind=this.roadWind','const wind=+(this.stem===1)*this.roadWind')
  .replace('const bed=this.susp.run(z)', 'const bed=+(this.stem===0)*this.susp.run(z)')
  .replaceAll('wheelL*rolling','wheelL*rolling*+(this.stem===0)')
@@ -176,7 +176,7 @@ const stems=await moduleFor(program
  .replace('const spray=.7*s.water+.59*s.falls',"const spray=this.fields?.focus==='brook'?.7*s.water:this.fields?.focus==='falls'?.59*s.falls:.7*s.water+.59*s.falls")
  .replace('const nature=', 'const nature=+(this.stem===3)*')
  .replace('for(let bits=this.playing;', 'this.solo=0;for(let bits=this.playing;')
- .replace('sum+=pcm(w,e.p)*g','if(e.tyre)this.solo+=pcm(w,e.p)*g;sum+=pcm(w,e.p)*g'))
+ .replace('const x=pcm(w,e.p)','const x=pcm(w,e.p);if(e.tyre)this.solo+=x*g'))
 const only=requested
 for(const [name,[duration,scene]] of Object.entries(scenes)){
  if(only.length&&!only.includes(name))continue

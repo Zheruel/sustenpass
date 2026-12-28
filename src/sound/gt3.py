@@ -159,21 +159,70 @@ def runs(kind, n, spans, hp=44, tilt=0):
         # Match broad spectral tilt between microphones. Leave the changing
         # balance of firing orders and the original induction noise intact.
         x += tilt*high(x, 1150)
-        if kind == 'idle':
+        if kind == 'limit':
+            # Do not correct the individual rev dips. Keep the actual
+            # misses, bank imbalance and recovery of the RS recording.
+            r[:] = int(np.median(r))
+            x = high(x, 570) - .46*high(x, 3300)
+        elif kind == 'grit':
+            # Reduce the steady pitched lines of the close exhaust without
+            # replacing the real broadband combustion noise between them.
+            x = high(x, 670)
+            _, _, z = signal.stft(x, sr, nperseg=1536, noverlap=1296)
+            v = np.abs(z)
+            bed = ndimage.percentile_filter(v, 45, size=(31, 1))
+            ceiling = 2.4*ndimage.gaussian_filter(bed, (4, 2))
+            z *= np.minimum(1, ceiling/(v+1e-8))**.81
+            x = signal.istft(z, sr, nperseg=1536, noverlap=1296)[1][:len(x)]
+        elif kind == 'braking':
+            # A single bank fires at half the combined firing frequency.
+            # Keep its growl, carving space for the main exhaust at 3x rpm.
+            f, t, z = signal.stft(x, sr, nperseg=3072, noverlap=2592)
+            shaft = np.interp(t*100, np.arange(len(r)), r)/60
+            order = f[:, None]/shaft
+            gain = np.interp(order, [0, .86, 1.28, 1.75, 2.45, 3.55, 4.30, 7],
+                             [0, .08, 1, 1, .01, .01, .39, .53])
+            x = signal.istft(z*gain, sr, nperseg=3072, noverlap=2592)[1][:len(x)]
+        elif kind == 'idle':
             # Avoid chasing individual clatters as changes in idle speed.
             r = np.rint(ndimage.gaussian_filter1d(r.astype(float), 9)).astype(int)
+        elif kind in ('edge', 'induction'):
+            # Key to the unfiltered firing order first. Preserve the upper
+            # partials and air from this mic without doubling the bass.
+            if kind == 'induction':
+                # The RS onboard contains tyre rumble as well as engine.
+                # Keep the moving upper orders and mechanical air. Leave
+                # the lower two firing harmonics to the exhaust mic.
+                x = high(x, 1050)
+                x += .69*high(x, 3300)
+            else:
+                x = high(x, 1280 if n == 'a9' else 1530)
         else:
+            if n == 'ak15242_1':
+                # Follow the slope of the dyno sweep, leaving short fluctuations
+                # in combustion speed on the tape instead of correcting them.
+                v = ndimage.median_filter(r, 9).astype(float)
+                r = np.rint(signal.savgol_filter(v, 39, 2)).astype(int)
             if kind in ('steady', 'roll'):
                 # Track the overall slope and leave small variations between
                 # successive strokes intact on sustained notes.
                 v = ndimage.median_filter(r, 13).astype(float)
                 r = np.rint(.27*v+.73*ndimage.gaussian_filter1d(v, 18)).astype(int)
             bumps = [t-a for t in (421.30, 423.32) if n == 'lap' and a < t < b]
-            x = equalise(x, r, kind, bumps)
-            if kind == 'power' and str(n).startswith('a'):
-                x += .39*high(x, 1600)
+            # Preserve the naturally changing partials and air from the
+            # close rear microphone throughout the rise and overrun.
+            if kind == 'coast' and n in ('a2', 'a3', 'a0'):
+                # Preserve the rough high orders on overrun without
+                # normalizing their level against the exhaust drone.
+                x += .23*high(x, 1040)
+            elif n not in ('a7', 'a9', 'ak15242_1'):
+                x = equalise(x, r, kind, bumps)
+            if kind == 'power' and str(n).startswith('a') and n not in ('a7', 'a9', 'ak15242_1'):
+                x += (.27 if 'sync' in index else .39)*high(x, 1600)
         energy = np.mean(x.reshape(-1, 480)**2, axis=1)
         slow = ndimage.gaussian_filter1d(energy, 8)
+        if kind == 'coast' and 'sync' in index:
+            slow = ndimage.gaussian_filter1d(energy, 23)
         if kind == 'steady':
             slow = np.maximum(ndimage.gaussian_filter1d(energy, 33),
                               ndimage.gaussian_filter1d(energy, 2)*.54)
@@ -181,6 +230,8 @@ def runs(kind, n, spans, hp=44, tilt=0):
             slow = ndimage.gaussian_filter1d(energy, 20)
         if kind == 'power' and str(n).startswith('a'):
             slow = ndimage.gaussian_filter1d(energy, 13)
+        if (kind == 'power' and n == 'a9') or n == 'ak15242_1' or kind in ('limit', 'grit', 'braking'):
+            slow = .28*slow + .72*np.mean(energy)
         gain = .175 / np.sqrt(.89*slow+.11*np.median(slow)+1e-8)
         x *= np.interp(np.arange(len(x))/480, np.arange(len(gain))+.5, gain)
         pos = store(kind, n, a, b, x)
@@ -189,8 +240,32 @@ def runs(kind, n, spans, hp=44, tilt=0):
         print(n, kind, a, b, min(r), max(r), max(abs(np.diff(r))))
 
 
+def stereo_run(kind, n, a, b, cutoff):
+    # Derive pitch from the centre, then high-pass both channels identically.
+    # A common slow gain keeps the original mid/side level and phase intact.
+    pair, rate = sf.read(root / f'{n}.wav', start=round(a*sr), stop=round(b*sr))
+    assert rate == sr and pair.shape[1] == 2
+    mid = pair.mean(axis=1)
+    r = pitch(n, a, mid, 1)
+    mid = high(mid, cutoff)
+    side = high((pair[:, 0]-pair[:, 1])*.5, cutoff)
+    energy = np.mean(mid.reshape(-1, 480)**2, axis=1)
+    gain = .175 / np.sqrt(.77*ndimage.gaussian_filter1d(energy, 24)+.23*np.mean(energy)+1e-8)
+    env = np.interp(np.arange(len(mid))/480, np.arange(len(gain))+.5, gain)
+    pos = store(kind, n, a, b, mid*env)
+    stereo = store('side', n, a, b, side*env)
+    index['takes'].append([pos, kind, int(min(r)), int(max(r)), r.tolist(), n, n, stereo])
+    print(n, kind, a, b, min(r), max(r), max(abs(np.diff(r))), np.std(side*env))
+
+
 def shots(kind, n, spans, hp=58, tilt=0):
     for a, b, base, *rest in spans:
+        # On the extended bank keep the same mic rolling into engine
+        # braking. The PCM starter bank retains its original short cuts.
+        original = round((b-a)*sr)
+        follow = kind in ('down', 'insideDown') and 'sync' in index
+        if follow:
+            b += .27 if n == 'a7' else .36
         x = high(audio(n, a, b), hp)
         x += tilt*high(x, 1600)
         if kind == 'insideUp' and n == 213735:
@@ -212,7 +287,7 @@ def shots(kind, n, spans, hp=58, tilt=0):
             ceiling = 1.45*ndimage.gaussian_filter(bed, (5, 2))
             z *= np.minimum(1, ceiling/(magnitude+1e-9))
             x = signal.istft(z, sr, nperseg=1536, noverlap=1296)[1][:len(x)]
-        x *= .17 / (np.std(x)+1e-6)
+        x *= .17 / (np.std(x[:original])+1e-6)
         fade = min(round(sr*.006), len(x)//6)
         x[:fade] *= np.linspace(0, 1, fade)
         x[-fade:] *= np.linspace(1, 0, fade)
@@ -220,6 +295,11 @@ def shots(kind, n, spans, hp=58, tilt=0):
         row = [pos, len(x), base]
         if rest:
             row.extend([*rest, str(n)])
+        if follow:
+            # The fast blip itself has a hand-marked apex. Measure the
+            # slower, coupled tail in 10 ms steps from the end of the cut.
+            length = (len(x)-original)//480
+            row.append(pitch(n, b-length*.01, x[original:], 1).tolist())
         index.setdefault(kind, []).append(row)
 
 
@@ -236,7 +316,7 @@ def write(name, callback, mp3=False):
     if mp3:
         path = root/'runs.mp3'
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', '-', '-codec:a', 'libmp3lame',
-                        '-b:a', '192k', '-write_xing', '1', str(path)], input=data, check=True)
+                        '-b:a', '160k', '-write_xing', '1', str(path)], input=data, check=True)
         data = path.read_bytes()
     text = 'window.'+callback+'('+json.dumps(index, separators=(',', ':'))+',"'+base64.b64encode(data).decode()+'")'
     print(name, len(x)/sr, len(text))
@@ -286,8 +366,16 @@ runs('power', 173346, [(24.55, 26.53), (28.41, 30.89), (41.24, 42.51),
                        (219.81, 222.39)], 62, .53)
 runs('roll', 173346, [(20.64, 24.24), (201.24, 204.02), (204.68, 206.69), (209.38, 213.17)], 63, .22)
 runs('coast', 173346, [(206.88, 208.26), (208.66, 209.53)], 75)
-runs('power', 298509, [(11.12, 12.49), (70.91, 78.17), (78.6, 81.15),
-                       (130.5, 133.76), (134.12, 137.07), (160.27, 162.04), (233.77, 235.38)], 68, .18)
+runs('power', 298509, [(11.12, 12.49), (233.77, 235.38)], 68, .18)
+# One continuous exhaust recording across successive ratios. The stock run from
+# the same model stays outside the bank as a blind listening reference.
+runs('edge', 'a9', [(6.13, 8.08), (8.39, 10.64), (10.91, 14.22), (14.53, 18.42)])
+shots('up', 'a9', [(8.107, 8.491, 8640, 5820, 243, 5920),
+                   (10.676, 11.01, 8680, 6250, 192, 6420),
+                   (14.252, 14.635, 8580, 6810, 228, 6830)])
+shots('down', 'a9', [(20.91, 21.295, 8100, 6700, 258, 8000),
+                     (23.842, 24.193, 6630, 5260, 213, 6480)])
+runs('coast', 'a7', [(18.69, 21.48), (26.92, 28.50)])
 runs('roll', 298509, [(149.69, 154.31), (155.27, 159.99),
                       (235.73, 240.04), (242.76, 245.87), (256.2, 259.04)], 58, -.28)
 runs('roll', 298509, [(60.95, 63.67)], 64)
@@ -357,9 +445,35 @@ shots('snap', 173346, [(51.937, 52.065, 5100), (208.537, 208.64, 4100),
 # their original decay and leave the pitched component to the 992.
 shots('spit', 'a9', [(3.053, 3.18, 4300), (3.763, 3.876, 4300), (4.209, 4.32, 4300),
                     (4.36, 4.487, 4300), (4.522, 4.628, 4300)], 365)
+runs('power', 'a7', [(9.62, 11.51), (11.79, 14.32), (14.63, 17.22)])
+runs('induction', 'rs', [(112.15, 114.75), (162.41, 165.61)])
+runs('edge', 'track', [(137.42, 140.07)])
+shots('down', 'a7', [(28.61, 28.95, 5670, 3820, 175, 5520)])
+stereo_run('induction', 'sweet', 5.34, 8.24, 940)
+stereo_run('induction', 'sweet', 8.91, 10.77, 1160)
+stereo_run('edge', 'regime', 5.88, 7.36, 1240)
+stereo_run('edge', 'regime', 26.38, 27.68, 1240)
+shots('up', 'regime', [(7.37, 7.78, 9000, 6200, 214, 6360)])
+# Evolution Race is a distinct master. The stock recording supplied
+# alongside it is identical to the held-out reference and is unused.
+runs('power', 'ak15242_1', [(7.52, 10.02), (10.49, 12.68), (13.08, 16.65), (17.12, 20.26)])
+runs('coast', 'ak15242_1', [(20.67, 22.68), (23.19, 25.64), (26.24, 28.80)])
+shots('up', 'ak15242_1', [(10.045, 10.46, 8240, 5580, 302, 5630),
+                          (12.693, 13.061, 8420, 6130, 244, 6190),
+                          (16.702, 17.091, 8620, 6800, 208, 6820)])
+shots('down', 'ak15242_1', [(22.744, 23.132, 8210, 6840, 241, 8130),
+                            (25.708, 26.111, 6980, 5370, 236, 6820)])
+# The full-band Slip-On pull keeps its original harmonic balance.
+runs('power', 'a9', [(14.53, 18.42)])
+# Engine-only sections of the RS demo, away from the voice tags.
+runs('limit', 'regime', [(11.83, 12.45), (14.72, 16.37)])
+runs('grit', 'a7', [(9.62, 11.51), (11.79, 14.32), (14.63, 17.22)])
+runs('grit', 'a9', [(10.91, 14.22), (14.53, 18.42)])
+runs('braking', 'a7', [(18.69, 21.48), (26.92, 28.50)])
+runs('braking', 'a2', [(21.66, 24.46)])
 size += write('gt3-runs', 'sustenRuns', True)
 print(size, counts)
-assert size < 16_000_000
+assert size < 14_000_000
 with (root/'cuts.tsv').open('w') as f:
     for row in cuts:
         print(*row, sep='\t', file=f)
